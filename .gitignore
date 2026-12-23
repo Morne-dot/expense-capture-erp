@@ -1,0 +1,13 @@
+node_modules/
+dist/
+release/
+desktop/node_modules/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+.env
+.env.local
+*.log
+/freebuff-sites-build/

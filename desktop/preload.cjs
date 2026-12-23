@@ -1,0 +1,22 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("erpDesktop", {
+  isDesktop: true,
+  getSettings: () => ipcRenderer.invoke("erp:get-settings"),
+  setWatchDir: (dir) => ipcRenderer.invoke("erp:set-watch-dir", dir),
+  setArchiveDir: (dir) => ipcRenderer.invoke("erp:set-archive-dir", dir),
+  chooseFolder: (kind) => ipcRenderer.invoke("erp:choose-folder", kind),
+  watchStart: () => ipcRenderer.invoke("erp:watch-start"),
+  saveFiled: (name, bytes) => ipcRenderer.invoke("erp:save-filed", name, bytes),
+  ackProcessed: (sourcePath) => ipcRenderer.invoke("erp:ack-processed", sourcePath),
+  onWatchedFile: (cb) => {
+    const listener = (_event, payload) => cb(payload);
+    ipcRenderer.on("erp:watched-file", listener);
+    return () => ipcRenderer.removeListener("erp:watched-file", listener);
+  },
+  onOpenFile: (cb) => {
+    const listener = (_event, payload) => cb(payload);
+    ipcRenderer.on("erp:open-file", listener);
+    return () => ipcRenderer.removeListener("erp:open-file", listener);
+  },
+});
