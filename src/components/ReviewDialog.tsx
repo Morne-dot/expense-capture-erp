@@ -3,6 +3,7 @@ import { AlertTriangle, Check, FileText, X } from "lucide-react";
 import type { ExpenseAccount, SlipRecord } from "../lib/types";
 import { formatMoney, monthLabel, supplierKey, learnAccountFromText } from "../lib/parse";
 import { getFile } from "../lib/idb";
+import { predictAccount, learnAccount } from "../lib/learn";
 
 interface Values {
   supplier: string;
@@ -26,9 +27,17 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
   const [supplier, setSupplier] = useState(record.supplier || "");
   const [date, setDate] = useState(record.date);
   const [amount, setAmount] = useState((record.amountCents / 100).toFixed(2));
-  const [accountNumber, setAccountNumber] = useState(record.accountNumber || learnAccountFromText(record.ocrText || "") || "");
+    const [accountNumber, setAccountNumber] = useState(record.accountNumber || "");
+
   const autoSuggestedAccount = useMemo(() => {
     if (record.ocrText) {
+      // Use ML prediction from learned data.
+      const predicted = predictAccount(record.supplier || "", record.ocrText);
+      if (predicted) {
+        const acc = accounts.find((a) => a.number === predicted);
+        if (acc) return acc.number;
+      }
+      // Fallback to shell keyword check.
       const learned = learnAccountFromText(record.ocrText);
       if (learned) {
         const acc = accounts.find((a) => a.number === learned);
@@ -36,7 +45,14 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
       }
     }
     return "";
-  }, [record.ocrText, accounts]);
+  }, [record.ocrText, record.supplier, accounts]);
+
+  // Auto-fill account number when ML predicts one and user hasn't chosen yet.
+  useEffect(() => {
+    if (!record.accountNumber && autoSuggestedAccount && !accountNumber) {
+      setAccountNumber(autoSuggestedAccount);
+    }
+  }, [autoSuggestedAccount, record.accountNumber, accountNumber]);
   const [agree, setAgree] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -113,6 +129,10 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
     if (duplicates.length && !agree) {
       setError("Tick the duplicate confirmation before you continue.");
       return;
+    }
+    // Learn from the user's account selection.
+    if (record.ocrText && selectedAccount) {
+      learnAccount(supplier.trim(), record.ocrText, selectedAccount.number);
     }
     setError(null);
     onSubmit({ supplier: supplier.trim(), date, amountCents, accountNumber: selectedAccount.number });
