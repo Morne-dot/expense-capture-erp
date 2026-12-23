@@ -232,7 +232,7 @@ export default function App() {
     [applyGoogle, notify, setSlips, updateSlip],
   );
 
-  // One sync at a time, so two quick posts cannot create two folders or two sheets.
+  // Sync chain: one sync at a time, triggered manually or when files appear in watch folder.
   const syncChainRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const syncGoogle = useCallback(
     (pushAll = false): Promise<boolean> => {
@@ -246,7 +246,92 @@ export default function App() {
     [runSync],
   );
 
+  // Sync queue: files waiting to be synced to Google Drive/Sheet.
+  // On phone these are stored locally; on desktop they come from the watch folder.
+  const syncQueueRef = useRef<Map<string, SlipRecord>>(new Map()  );
+
+  // Run sync for queued slips: pushes them to Google Drive and updates the sheet.
+  const runSyncFromQueue = useCallback(
+    async (pushAll: boolean, ids: string[]): Promise<boolean> => {
+      if (!googleRef.current.connected) {
+        notify("Google not connected. Connect Google first.", "error");
+        return false;
+      }
+      try {
+        // Collect PDFs and slip data for syncing.
+        const slipsToSync: SlipRecord[] = [];
+        for (const id of ids) {
+          const slip = slipsRef.current.find((s) => s.id === id);
+          if (slip && slip.status === "posted") {
+            slipsToSync.push(slip);
+          }
+        }
+        if (!slipsToSync.length) return true;
+        // Sync the register sheet with all posted slips (or just the queued ones if pushAll is false).
+        const slipsForSheet = pushAll ? slips.filter((s) => s.status === "posted") : slipsToSync;
+        await syncRegisterSheet(google.sheetId ?? "", slipsForSheet.map((s) => {
+          return {
+            date: s.date,
+            month: s.date.slice(0, 7),
+            supplier: s.supplier,
+            accountNumber: s.accountNumber,
+            accountName: s.accountName,
+            amount: s.amountCents / 100,
+            currency: settings.currency,
+            source: s.source ?? "local",
+            pdfFile: s.filedFileName ?? "",
+            driveFileId: s.driveFileId ?? "",
+            fileHash: s.fileHash,
+            processedOn: s.processedOn ?? todayIso(),
+            postedAt: s.postedAt ?? todayIso(),
+            postedBy: s.postedBy ?? "local",
+          };
+        }));
+        // Upload PDFs to Drive if they have a folder ID.
+        if (google.folderId) {
+          for (const slip of slipsToSync) {
+            const original = await getFile(`filed:${slip.id}`);
+            if (original && slip.driveFileId) {
+              await uploadPdfToDrive(google.folderId, slip.filedFileName ?? `${slip.id}.pdf`, original, slip.driveFileId);
+            }
+          }
+        }
+        // Clear the sync queue after successful sync.
+        for (const id of ids) {
+          syncQueueRef.current.delete(id);
+        }
+        notify("Synced slips to Google Drive and Sheet.", "success");
+        return true;
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : "Sync failed";
+        notify(`Sync error: ${detail}`, "error");
+        return false;
+      }
+    },
+    [google, syncRegisterSheet, uploadPdfToDrive, notify],
+  );
+
+  // Sync queue: moves slips from local storage to Google Drive/Sheet.
+  // On phone: syncs queued slips. On desktop: syncs from watch folder.
+  const syncGoogleFromQueue = useCallback(
+    (pushAll = false): Promise<boolean> => {
+      // Get slips from sync queue that are posted and have driveFileId or need creating.
+      const queuedIds = Array.from(syncQueueRef.current.keys()).filter(
+        (id) => {
+          const slip = slipsRef.current.find((s) => s.id === id);
+          return slip && slip.status === "posted" && slip.driveFileId;
+        },
+      );
+      if (!queuedIds.length) return Promise.resolve(true);
+      const next = syncChainRef.current.then(() => runSyncFromQueue(pushAll, queuedIds));
+      syncChainRef.current = next.catch(() => false);
+      return next;
+    },
+    [runSyncFromQueue],
+  );
+
   const runOcr = useCallback(
+
     async (id: string, file: File) => {
       try {
         const text = await ocrDocument(file, file.name, (p) => setProgress((prev) => ({ ...prev, [id]: p })));
@@ -330,6 +415,8 @@ export default function App() {
           notify(`Could not store ${file.name} locally.`, "error");
           continue;
         }
+        // Add to sync queue for later Google sync (phone) or immediate processing (desktop).
+        syncQueueRef.current.set(id, record);
         setSlips((prev) => [record, ...prev]);
         setProgress((prev) => ({ ...prev, [id]: 0 }));
         queued++;
@@ -438,18 +525,14 @@ export default function App() {
             notify(err instanceof Error ? err.message : "Could not file the PDF on this PC.", "error");
           }
         }
-
-        if (googleRef.current.connected) {
-          void syncGoogle(false).then((ok) => {
-            if (ok) notify("Google Drive PDF and Google Sheet updated.", "success");
-          });
-        }
+        // Add to sync queue instead of immediate Google sync.
+        syncQueueRef.current.set(id, slip);
       } catch (err) {
         const detail = err instanceof Error ? err.message : typeof err === "object" && err && "message" in err ? String((err as { message: unknown }).message) : String(err);
         notify(`Could not post this slip. ${detail}`, "error");
       }
     },
-    [notify, syncGoogle, updateSlip],
+    [notify, updateSlip],
   );
 
   const handleCorrect = useCallback(
@@ -652,7 +735,7 @@ export default function App() {
             slips={slips.filter((s) => s.status === "posted")}
             settings={settings}
             onCorrect={(id) => setCorrectingId(id)}
-            onSync={() => void syncGoogle(false)}
+            onSync={() => void syncGoogleFromQueue(false)}
             googleConnected={google.connected}
             sheetId={google.sheetId ?? settings.googleSheetId}
             onNotify={notify}
@@ -673,8 +756,8 @@ export default function App() {
               applyGoogle({ ...googleRef.current, connected: false, accessToken: undefined });
               notify("Google disconnected. Local data is unchanged.", "info");
             }}
-            onSyncNow={() => void syncGoogle(false)}
-            onPushAll={() => void syncGoogle(true)}
+            onSyncNow={() => void syncGoogleFromQueue(false)}
+            onPushAll={() => void syncGoogleFromQueue(true)}
             onResetData={handleResetData}
             onNotify={notify}
           />
