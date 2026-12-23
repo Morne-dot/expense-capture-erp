@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, FileText, X } from "lucide-react";
 import type { ExpenseAccount, SlipRecord } from "../lib/types";
-import { formatMoney, monthLabel, supplierKey } from "../lib/parse";
+import { formatMoney, monthLabel, supplierKey, learnAccountFromText } from "../lib/parse";
 import { getFile } from "../lib/idb";
 
 interface Values {
@@ -26,7 +26,17 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
   const [supplier, setSupplier] = useState(record.supplier || "");
   const [date, setDate] = useState(record.date);
   const [amount, setAmount] = useState((record.amountCents / 100).toFixed(2));
-  const [accountNumber, setAccountNumber] = useState(record.accountNumber || "");
+  const [accountNumber, setAccountNumber] = useState(record.accountNumber || learnAccountFromText(record.ocrText || "") || "");
+  const autoSuggestedAccount = useMemo(() => {
+    if (record.ocrText) {
+      const learned = learnAccountFromText(record.ocrText);
+      if (learned) {
+        const acc = accounts.find((a) => a.number === learned);
+        if (acc) return acc.number;
+      }
+    }
+    return "";
+  }, [record.ocrText, accounts]);
   const [agree, setAgree] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -151,12 +161,15 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
             </label>
             <label className="field span-2">
               <span>Expense account</span>
-              <select value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)}>
+              <select value={accountNumber || autoSuggestedAccount || ""} onChange={(e) => setAccountNumber(e.target.value)}>
                 <option value="">— Select an expense account —</option>
-                {accounts.filter((a) => a.active || a.number === accountNumber).map((a) => (
+                {accounts.filter((a) => a.active || a.number === accountNumber || a.number === autoSuggestedAccount).map((a) => (
                   <option key={a.number} value={a.number}>{a.number} · {a.name}</option>
                 ))}
               </select>
+              {autoSuggestedAccount && (
+                <p className="muted">{accounts.find((a) => a.number === autoSuggestedAccount)?.name ?? ""} auto-suggested from OCR (contains 'shell')</p>
+              )}
             </label>
           </div>
 

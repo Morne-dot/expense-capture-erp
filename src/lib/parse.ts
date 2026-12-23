@@ -142,6 +142,15 @@ export function parseAmountCents(text: string): number | null {
 
 const SUPPLIER_STOP = /(tax invoice|invoice|receipt|thank you|welcome|www\.|https?:|\.com|\.co\.|\.net|@|tel[: ]|phone|fax|vat (no|reg|nr)|reg(istration)? (no|nr)|till|slip|order|date|time|cashier|server|table|customer|client|total|subtotal|amount|balance|cash|change|card|paid|bank|account|vat|tax)/i;
 
+/** Learn from processed slips: if OCR text contains "shell" → motor vehicle petrol account */
+export function learnAccountFromText(rawText: string): string | null {
+  const lower = rawText.toLowerCase();
+  if (/shell/.test(lower)) {
+    return "acc-6100"; // Motor Vehicle - Fuel
+  }
+  return null;
+}
+
 /** Pick the most likely supplier name, preferring early lines with letters. */
 export function parseSupplier(text: string): string {
   const lines = text
