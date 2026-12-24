@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "android:sync": "npm run build && cap sync android",
     "desktop:start": "npm --prefix desktop start",
-    "desktop:dist": "npm run build && npm --prefix desktop run dist"
+    "desktop:dist": "npm run build && npm --prefix desktop run dist",
+    "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.3",
@@ -29,6 +30,7 @@
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
     "@vitejs/plugin-react": "^5.0.4",
+    "pngjs": "^7.0.0",
     "typescript": "^5.9.3",
     "vite": "^7.1.10"
   }

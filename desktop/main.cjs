@@ -197,6 +197,7 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: "#f5f3ed",
     title: "Expense Capture ERP",
+    icon: path.join(__dirname, "build", "icon.ico"),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
