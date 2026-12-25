@@ -27,6 +27,7 @@ interface Props {
   nativeMobile: boolean;
   onFiles: (files: File[]) => void;
   onCameraFiles: (files: File[]) => void;
+  onManual: () => void;
   onReview: (id: string) => void;
   onDiscard: (id: string) => void;
   onNotify: (message: string, kind?: "info" | "success" | "error" | "warning") => void;
@@ -59,6 +60,7 @@ export default function Inbox({
   nativeMobile,
   onFiles,
   onCameraFiles,
+  onManual,
   onReview,
   onDiscard,
   onNotify,
@@ -133,6 +135,7 @@ export default function Inbox({
           <button className="btn btn-ghost" onClick={() => folderInputRef.current?.click()}>
             <FolderOpen size={17} /> Add folder
           </button>
+          <button className="btn btn-ghost" onClick={() => onManual()}>Manual entry</button>
         </div>
       </header>
 

@@ -153,18 +153,34 @@ async function prepareImage(blob: Blob): Promise<Blob> {
   ctx.drawImage(img, 0, 0);
   ctx.restore();
 
-  // Enhance: grayscale + contrast boost
+  // Enhance: grayscale + contrast boost + binarization
   const imageData = ctx.getImageData(0, 0, outW, outH);
   const data = imageData.data;
+  // First pass: convert to grayscale and boost contrast
   for (let i = 0; i < data.length; i += 4) {
-    // Convert to grayscale
     const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    // Boost contrast: stretch around 128
-    let v = (gray - 128) * 1.4 + 128;
+    let v = (gray - 128) * 1.6 + 128;
     v = Math.max(0, Math.min(255, v));
     data[i] = v;
     data[i + 1] = v;
     data[i + 2] = v;
+  }
+  // Second pass: binarize with Otsu-like threshold
+  // Calculate mean luminance
+  let sum = 0, count = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    sum += data[i];
+    count++;
+  }
+  const mean = count > 0 ? sum / (count * 4) : 128;
+  const threshold = mean;
+  for (let i = 0; i < data.length; i += 4) {
+    const gray = data[i];
+    // Binarize: above threshold -> white (255), below -> black (0)
+    const b = gray > threshold ? 255 : 0;
+    data[i] = b;
+    data[i + 1] = b;
+    data[i + 2] = b;
   }
   ctx.putImageData(imageData, 0, 0);
 
@@ -197,27 +213,25 @@ export async function ocrDocument(
   try {
     const texts: string[] = [];
     for (const page of pages) {
-      // First pass: PSM 3 (fully automatic)
-      await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO });
-      const result3 = await worker.recognize(page);
-      let bestText = result3.data.text;
-
-      // If result is too short, retry with PSM 6 (uniform block of text)
-      if (bestText.trim().length < 50) {
-        await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
-        const result6 = await worker.recognize(page);
-        if (result6.data.text.trim().length > bestText.trim().length) {
-          bestText = result6.data.text;
+      // Try multiple page segmentation modes and pick the one with the most text.
+      const modes = [PSM.AUTO, PSM.SINGLE_BLOCK, PSM.SINGLE_COLUMN, PSM.SPARSE_TEXT];
+      let bestText = "";
+      for (const mode of modes) {
+        try {
+          await worker.setParameters({ tessedit_pageseg_mode: mode });
+          const result = await worker.recognize(page);
+          if (result.data.text.trim().length > bestText.trim().length) {
+            bestText = result.data.text;
+          }
+        } catch {
+          // ignore and try next mode
         }
       }
-
-      // Also try PSM 4 (single column) if still short
-      if (bestText.trim().length < 50) {
-        await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_COLUMN });
-        const result4 = await worker.recognize(page);
-        if (result4.data.text.trim().length > bestText.trim().length) {
-          bestText = result4.data.text;
-        }
+      if (!bestText.trim()) {
+        // Fallback to auto mode
+        await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO });
+        const fallback = await worker.recognize(page);
+        bestText = fallback.data.text;
       }
 
       texts.push(bestText);

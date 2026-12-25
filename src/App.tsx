@@ -158,6 +158,15 @@ export default function App() {
           (s) => s.status === "posted" && s.supplierKey === parsed.supplierKey,
         );
         const supplier = existing && parsed.supplierKey !== supplierKey("Unknown supplier") ? existing.supplier : parsed.supplier;
+        // Check OCR quality: too little text means poor scan quality.
+        const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
+        const poorQuality = text.trim().length < 30 || wordCount < 5;
+        let errorMsg: string | undefined;
+        if (poorQuality) {
+          errorMsg = "The scan quality is too low. Please rescan or enter the details manually.";
+        } else if (parsed.amountCents === 0) {
+          errorMsg = "Total not found in the text. Check the amount.";
+        }
         updateSlip(id, {
           status: "needs_review",
           supplier,
@@ -165,7 +174,7 @@ export default function App() {
           date: parsed.date,
           amountCents: parsed.amountCents,
           ocrText: text.slice(0, 8000),
-          error: parsed.amountCents === 0 ? "Total not found in the text. Check the amount." : undefined,
+          error: errorMsg,
         });
       } catch (err) {
         updateSlip(id, {
@@ -249,11 +258,26 @@ export default function App() {
 
   const ocrChainRef = useRef<Promise<void>>(Promise.resolve());
 
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+
+  // Handle Android hardware back button to close review/correct dialogs.
+  useEffect(() => {
+    const handler = () => {
+      if (activeReviewId) {
+        setDismissed((prev) => new Set(prev).add(activeReviewId));
+        setActiveReviewId(null);
+      } else if (correctingId) {
+        setCorrectingId(null);
+      }
+    };
+    document.addEventListener("backbutton", handler);
+    return () => document.removeEventListener("backbutton", handler);
+  }, [activeReviewId, correctingId]);
+
   const firstPending = useMemo(
-    () => slips.find((s) => s.status === "needs_review" && !dismissedRef.current.has(s.id)),
-    [slips],
+    () => slips.find((s) => s.status === "needs_review" && !dismissed.has(s.id)),
+    [slips, dismissed],
   );
-  const dismissedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!activeReviewId && !correctingId && firstPending) setActiveReviewId(firstPending.id);
@@ -298,48 +322,63 @@ export default function App() {
       }
       const supplier = values.supplier.trim() || "Unknown supplier";
       const processedOn = todayIso();
-      const fileName = filedFileName({ date: values.date, supplier, reference: id });
       try {
         const original = (await getFile(`original:${id}`)) ?? (await getFile(`filed:${id}`));
-        if (!original) throw new Error("Original scan is missing. Remove this slip and scan it again.");
-        const stamped = await createStampedPdf(original, slip.contentType, {
-          supplier,
-          date: values.date,
-          amountCents: values.amountCents,
-          accountNumber: account.number,
-          currency: settingsRef.current.currency,
-          reference: id,
-          processedOn,
-        });
-        await putFile(`filed:${id}`, stamped);
-        updateSlip(id, {
-          status: "posted",
-          supplier,
-          supplierKey: supplierKey(supplier),
-          date: values.date,
-          amountCents: values.amountCents,
-          accountNumber: account.number,
-          accountName: account.name,
-          processedOn,
-          postedAt: new Date().toISOString(),
-          postedBy: userRef.current?.email ?? "local",
-          filedFileName: fileName,
-          error: undefined,
-        });
-        setActiveReviewId(null);
-        notify("Slip stamped and posted to the register.", "success");
-
-        const bridge = window.erpDesktop;
-        if (bridge) {
-          try {
-            const bytes = await stamped.arrayBuffer();
-            const res = await bridge.saveFiled(fileName, bytes);
-            if (!res.ok) throw new Error(res.error ?? "Could not save the PDF to the archive folder.");
-            await bridge.ackProcessed(slip.watchSourcePath ?? null);
-          } catch (err) {
-            notify(err instanceof Error ? err.message : "Could not file the PDF on this PC.", "error");
+        if (original) {
+          const fileName = filedFileName({ date: values.date, supplier, reference: id });
+          const stamped = await createStampedPdf(original, slip.contentType, {
+            supplier,
+            date: values.date,
+            amountCents: values.amountCents,
+            accountNumber: account.number,
+            currency: settingsRef.current.currency,
+            reference: id,
+            processedOn,
+          });
+          await putFile(`filed:${id}`, stamped);
+          updateSlip(id, {
+            status: "posted",
+            supplier,
+            supplierKey: supplierKey(supplier),
+            date: values.date,
+            amountCents: values.amountCents,
+            accountNumber: account.number,
+            accountName: account.name,
+            processedOn,
+            postedAt: new Date().toISOString(),
+            postedBy: userRef.current?.email ?? "local",
+            filedFileName: fileName,
+            error: undefined,
+          });
+          const bridge = window.erpDesktop;
+          if (bridge) {
+            try {
+              const bytes = await stamped.arrayBuffer();
+              const res = await bridge.saveFiled(fileName, bytes);
+              if (!res.ok) throw new Error(res.error ?? "Could not save the PDF to the archive folder.");
+              await bridge.ackProcessed(slip.watchSourcePath ?? null);
+            } catch (err) {
+              notify(err instanceof Error ? err.message : "Could not file the PDF on this PC.", "error");
+            }
           }
+          notify("Slip stamped and posted to the register.", "success");
+        } else {
+          updateSlip(id, {
+            status: "posted",
+            supplier,
+            supplierKey: supplierKey(supplier),
+            date: values.date,
+            amountCents: values.amountCents,
+            accountNumber: account.number,
+            accountName: account.name,
+            processedOn,
+            postedAt: new Date().toISOString(),
+            postedBy: userRef.current?.email ?? "local",
+            error: undefined,
+          });
+          notify("Slip posted to the register.", "success");
         }
+        setActiveReviewId(null);
       } catch (err) {
         const detail = err instanceof Error ? err.message : typeof err === "object" && err && "message" in err ? String((err as { message: unknown }).message) : String(err);
         notify(`Could not post this slip. ${detail}`, "error");
@@ -386,6 +425,33 @@ export default function App() {
     },
     [activeReviewId, correctingId, notify, setSlips],
   );
+
+  const handleManual = useCallback(() => {
+    const id = newId();
+    const now = new Date().toISOString();
+    const email = userRef.current?.email ?? "local";
+    const record: SlipRecord = {
+      id,
+      fileName: "Manual entry",
+      contentType: "image/jpeg",
+      fileHash: `manual-${id}`,
+      supplier: "",
+      supplierKey: "",
+      date: todayIso(),
+      amountCents: 0,
+      accountNumber: "",
+      accountName: "",
+      status: "needs_review",
+      uploadedBy: email,
+      uploadedAt: now,
+      source: window.erpDesktop ? "desktop" : isNativeMobile() ? "android" : "web",
+      watchSourcePath: null,
+      updatedAt: now,
+    };
+    setSlips((prev) => [record, ...prev]);
+    setTab("inbox");
+    setActiveReviewId(id);
+  }, [setSlips]);
 
   const handleSignOut = useCallback(() => {
     storageRemove(LS.user);
@@ -559,6 +625,7 @@ export default function App() {
             nativeMobile={isNativeMobile()}
             onFiles={(files) => processFiles(files, window.erpDesktop ? "desktop" : isNativeMobile() ? "android" : "web")}
             onCameraFiles={(files) => processFiles(files, isNativeMobile() ? "android" : "web")}
+            onManual={() => void handleManual()}
             onReview={(id) => setActiveReviewId(id)}
             onDiscard={handleDiscard}
             onNotify={notify}
@@ -598,7 +665,7 @@ export default function App() {
           currency={settings.currency}
           onSubmit={(values) => void handlePost(activeReview.id, values)}
           onLater={() => {
-            dismissedRef.current.add(activeReview.id);
+            setDismissed((prev) => new Set(prev).add(activeReview.id));
             setActiveReviewId(null);
           }}
           onDiscard={() => void handleDiscard(activeReview.id)}
