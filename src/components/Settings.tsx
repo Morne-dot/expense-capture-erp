@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { AppSettings, CloudConfig, ExpenseAccount, SlipRecord } from "../lib/types";
 import { cloudLogin, cloudRegister } from "../lib/cloud";
+import { APP_VERSION } from "../lib/version";
 
 interface Props {
   settings: AppSettings;
@@ -355,6 +356,8 @@ export default function Settings({
             : "Clear local slips removes the slips and PDF copies stored on this device."}
         </p>
       </section>
+
+      <p className="foot-note">Expense Capture ERP v{APP_VERSION}</p>
     </div>
   );
 }
