@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, FileText, X } from "lucide-react";
 import type { ExpenseAccount, SlipRecord } from "../lib/types";

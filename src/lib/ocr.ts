@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 import { createWorker, PSM } from "tesseract.js";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";

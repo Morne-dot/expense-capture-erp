@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 export interface ParsedSlip {
   supplier: string;
   date: string;

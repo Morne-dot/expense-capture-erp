@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 import type { CloudConfig, SlipRecord, Tombstone } from "./types";
 
 export interface CloudUser {

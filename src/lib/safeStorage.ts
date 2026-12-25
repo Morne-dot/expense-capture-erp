@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 // localStorage can throw in a restricted preview frame. Keep a memory copy so the app still works.
 const memory = new Map<string, string>();
 

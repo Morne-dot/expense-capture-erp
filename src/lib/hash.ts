@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 export async function sha256Hex(data: ArrayBuffer | Blob): Promise<string> {
   const buf = data instanceof Blob ? await data.arrayBuffer() : data;
   const subtle = (globalThis.crypto as { subtle?: SubtleCrypto } | undefined)?.subtle;

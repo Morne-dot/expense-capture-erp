@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 // Local machine learning: learns supplier → account mappings from user corrections.
 // Stored in localStorage so the app gets smarter over time.
 

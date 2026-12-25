@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 import writeXlsxFile from "write-excel-file";
 import type { Cell } from "write-excel-file";
 import type { SlipRecord } from "./types";

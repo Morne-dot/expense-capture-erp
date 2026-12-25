@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 
 export interface Toast {

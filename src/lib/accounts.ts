@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 import type { ExpenseAccount } from "./types";
 
 export const STANDARD_ACCOUNTS: ExpenseAccount[] = [

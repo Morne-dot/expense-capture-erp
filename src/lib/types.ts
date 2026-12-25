@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 export type SlipStatus = "processing" | "needs_review" | "posted" | "duplicate";
 
 export type SlipSource = "web" | "desktop" | "android";

@@ -1,3 +1,8 @@
+/**
+ * Expense Capture ERP
+ * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
+ */
+
 import { useEffect, useRef, useState } from "react";
 import { Camera, LoaderCircle, X } from "lucide-react";
 
