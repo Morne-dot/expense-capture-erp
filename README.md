@@ -87,7 +87,7 @@ In the Android app the **Scan with camera** button opens the phone camera. The c
 
 Filter by month, supplier or expense account number. View or download each filed PDF, open it in Google Drive when synced, correct a posted line, and export the filtered list to an `.xlsx` file. The Excel file has columns for date, month, supplier, account number, account name, amount, currency, source, filed PDF, file hash, processed timestamp and posting details, plus a total row.
 
-## Auto commit, pull and push
+## Auto commit and pull
 
 Run this once in each clone to enable the git hooks:
 
@@ -95,13 +95,19 @@ Run this once in each clone to enable the git hooks:
 npm run git:setup
 ```
 
-`npm install` also runs this setup. After setup, every `git commit` pulls with rebase and pushes to the remote automatically.
+`npm install` also runs this setup. If git is not installed, setup skips without an error. After setup, every `git commit` pulls with rebase automatically. It does not push.
 
-To commit all current changes, pull and push in one step:
+To commit all current changes and pull in one step:
 
 ```bash
 npm run git:auto
 npm run git:auto -- -m "Your message"
+```
+
+To push the commits to the remote, run this separate command:
+
+```bash
+npm run git:push
 ```
 
 If a pull finds a conflict, the hook stops and prints the steps. Fix the conflict, then run `git rebase --continue`.

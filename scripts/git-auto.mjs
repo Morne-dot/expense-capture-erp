@@ -1,8 +1,10 @@
-// Auto git sync: commit all changes, pull with rebase, then push.
+// Auto git sync: commit all changes and pull with rebase.
+// Push is a separate command.
 //
 // Usage:
-//   node scripts/git-auto.mjs [--message "text"]   commit + pull + push
-//   node scripts/git-auto.mjs post-commit           pull + push (git hook)
+//   node scripts/git-auto.mjs [--message "text"]   commit + pull
+//   node scripts/git-auto.mjs post-commit           pull (git hook)
+//   node scripts/git-auto.mjs push                  push to origin
 //   node scripts/git-auto.mjs setup                 set core.hooksPath
 //
 // Git hooks live in .githooks. Run "npm run git:setup" once per clone.
@@ -13,16 +15,26 @@ const mode = args.find((a) => !a.startsWith("-")) ?? "sync";
 const msgIndex = args.findIndex((a) => a === "-m" || a === "--message");
 const message = msgIndex >= 0 ? args[msgIndex + 1] : "";
 
+function gitAvailable() {
+  const r = spawnSync("git", ["--version"], { encoding: "utf8" });
+  return !r.error && r.status === 0;
+}
+
 function git(cmdArgs, { allowFail = false } = {}) {
   const r = spawnSync("git", cmdArgs, {
     encoding: "utf8",
     env: { ...process.env, ERP_GIT_AUTO: "1" },
   });
-  if (r.status !== 0 && !allowFail) {
-    const err = (r.stderr || r.stdout || "").trim();
+  const failed = r.error || r.status !== 0;
+  if (failed && !allowFail) {
+    const err = r.error ? r.error.message : (r.stderr || r.stdout || "").trim();
     throw new Error(`git ${cmdArgs.join(" ")} failed: ${err}`);
   }
-  return { ok: r.status === 0, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
+  return {
+    ok: !failed,
+    out: (r.stdout || "").trim(),
+    err: (r.stderr || (r.error ? r.error.message : "")).trim(),
+  };
 }
 
 function currentBranch() {
@@ -105,11 +117,10 @@ function sync() {
     git(["commit", "-m", text]);
   }
   pull();
-  push();
 }
 
 function afterCommit() {
-  // A commit already exists. Bring in remote changes, then share the result.
+  // A commit already exists. Bring in remote changes. Push stays manual.
   try {
     pull();
   } catch (e) {
@@ -118,18 +129,17 @@ function afterCommit() {
     console.error("Auto pull stopped. Fix the conflict, then run: git rebase --continue");
     process.exit(1);
   }
-  try {
-    push();
-  } catch (e) {
-    console.error(e.message);
-    console.error("Auto push failed. Your commit is safe on this device.");
-    process.exit(1);
-  }
 }
 
 function setup() {
-  git(["config", "core.hooksPath", ".githooks"]);
-  console.log("Git hooks enabled (.githooks).");
+  // This runs from "npm install". It must never fail the install.
+  if (!gitAvailable()) {
+    console.log("Git is not installed. Skip git hook setup.");
+    return;
+  }
+  const r = git(["config", "core.hooksPath", ".githooks"], { allowFail: true });
+  if (r.ok) console.log("Git hooks enabled (.githooks).");
+  else console.log("Not a git work tree. Skip git hook setup.");
 }
 
 if (process.env.ERP_GIT_AUTO === "1" && mode !== "setup") {
@@ -138,9 +148,18 @@ if (process.env.ERP_GIT_AUTO === "1" && mode !== "setup") {
 }
 
 try {
-  if (mode === "setup") setup();
-  else if (mode === "post-commit") afterCommit();
-  else sync();
+  if (mode === "setup") {
+    setup();
+  } else if (!gitAvailable()) {
+    console.error("Git is not installed.");
+    process.exit(1);
+  } else if (mode === "post-commit") {
+    afterCommit();
+  } else if (mode === "push") {
+    push();
+  } else {
+    sync();
+  }
 } catch (e) {
   console.error(e.message);
   process.exit(1);
