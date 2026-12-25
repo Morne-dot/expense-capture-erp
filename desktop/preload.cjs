@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld("erpDesktop", {
   chooseFolder: (kind) => ipcRenderer.invoke("erp:choose-folder", kind),
   watchStart: () => ipcRenderer.invoke("erp:watch-start"),
   saveFiled: (name, bytes) => ipcRenderer.invoke("erp:save-filed", name, bytes),
+  saveExport: (name, bytes) => ipcRenderer.invoke("erp:save-export", name, bytes),
+  openExport: (target) => ipcRenderer.invoke("erp:open-export", target),
+  showExport: (target) => ipcRenderer.invoke("erp:show-export", target),
   ackProcessed: (sourcePath) => ipcRenderer.invoke("erp:ack-processed", sourcePath),
   onWatchedFile: (cb) => {
     const listener = (_event, payload) => cb(payload);

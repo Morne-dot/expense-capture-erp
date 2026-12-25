@@ -1,14 +1,18 @@
 import { useMemo, useState } from "react";
 import {
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   FilterX,
+  FolderOpen,
   Pencil,
+  X,
 } from "lucide-react";
 import type { AppSettings, SlipRecord } from "../lib/types";
 import { formatMoney, monthLabel } from "../lib/parse";
 import { exportRegisterToXlsx } from "../lib/excel";
+import type { ExcelExportResult } from "../lib/excel";
 import { getFile } from "../lib/idb";
 
 interface Props {
@@ -23,6 +27,7 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
   const [supplier, setSupplier] = useState("all");
   const [account, setAccount] = useState("all");
   const [exporting, setExporting] = useState(false);
+  const [exportResult, setExportResult] = useState<ExcelExportResult | null>(null);
 
   const months = useMemo(
     () => Array.from(new Set(slips.map((s) => s.date.slice(0, 7)))).sort().reverse(),
@@ -58,13 +63,40 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
     }
     setExporting(true);
     try {
-      await exportRegisterToXlsx(filtered, settings.currency, settings.accounts);
-      onNotify(`Excel file exported with ${filtered.length} line${filtered.length === 1 ? "" : "s"}.`, "success");
+      const result = await exportRegisterToXlsx(filtered, settings.currency, settings.accounts);
+      if (result.channel === "web") {
+        onNotify(`Excel file exported with ${filtered.length} line${filtered.length === 1 ? "" : "s"}.`, "success");
+      } else {
+        onNotify(`Excel file saved with ${filtered.length} line${filtered.length === 1 ? "" : "s"}.`, "success");
+        setExportResult(result);
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Excel export failed.", "error");
     } finally {
       setExporting(false);
     }
+  }
+
+  async function openExported() {
+    if (!exportResult) return;
+    if (exportResult.channel === "android") {
+      try {
+        const raw = window.ErpAndroid?.openExcel(exportResult.fileName) ?? "";
+        const res = JSON.parse(raw) as { ok?: boolean; error?: string };
+        if (!res.ok) onNotify(res.error || "Could not open the Excel file.", "error");
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : "Could not open the Excel file.", "error");
+      }
+      return;
+    }
+    if (exportResult.channel === "desktop" && exportResult.path) {
+      const res = await window.erpDesktop?.openExport(exportResult.path);
+      if (res && !res.ok) onNotify(res.error || "Could not open the Excel file.", "error");
+    }
+  }
+
+  function showExportedFolder() {
+    if (exportResult?.path) void window.erpDesktop?.showExport(exportResult.path);
   }
 
   async function openPdf(slip: SlipRecord, download = false) {
@@ -216,6 +248,31 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
       <p className="foot-note">
         Working locally. Data is stored on this device.
       </p>
+
+      {exportResult && (
+        <div className="modal-overlay" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setExportResult(null); }}>
+          <div className="modal export-modal" role="dialog" aria-modal="true" aria-label="Excel file saved">
+            <button className="modal-close icon-btn" onClick={() => setExportResult(null)} aria-label="Close"><X size={18} /></button>
+            <div className="export-body">
+              <p className="eyebrow">Export complete</p>
+              <h2>Excel file saved</h2>
+              <p className="muted">The file <strong>{exportResult.fileName}</strong> is saved in:</p>
+              <p className="export-path">{exportResult.location}</p>
+              <div className="modal-actions">
+                {exportResult.channel === "desktop" && (
+                  <button type="button" className="btn btn-ghost" onClick={showExportedFolder}>
+                    <FolderOpen size={16} /> Show folder
+                  </button>
+                )}
+                <button type="button" className="btn btn-primary" onClick={() => void openExported()}>
+                  <ExternalLink size={16} />
+                  {exportResult.channel === "android" ? "Open in Excel app" : "Open in Excel"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -296,6 +296,41 @@ app.whenReady().then(async () => {
       return { ok: true, path: target };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : "Could not write the PDF file." };
+    }
+  });
+
+  ipcMain.handle("erp:save-export", async (_event, fileName, bytes) => {
+    try {
+      const dir = app.getPath("downloads");
+      fs.mkdirSync(dir, { recursive: true });
+      let target = path.join(dir, safeArchiveName(fileName || "expense-register.xlsx"));
+      if (fs.existsSync(target)) {
+        const ext = path.extname(target);
+        const base = target.slice(0, -ext.length);
+        target = `${base}-${Date.now()}${ext}`;
+      }
+      await fs.promises.writeFile(target, Buffer.from(bytes));
+      return { ok: true, path: target };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Could not save the Excel file." };
+    }
+  });
+
+  ipcMain.handle("erp:open-export", async (_event, target) => {
+    try {
+      if (typeof target !== "string" || !fs.existsSync(target)) {
+        return { ok: false, error: "The Excel file was not found." };
+      }
+      const err = await shell.openPath(target);
+      return err ? { ok: false, error: err } : { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Could not open the Excel file." };
+    }
+  });
+
+  ipcMain.handle("erp:show-export", (_event, target) => {
+    if (typeof target === "string" && fs.existsSync(target)) {
+      shell.showItemInFolder(target);
     }
   });
 

@@ -8,11 +8,20 @@ interface DesktopBridge {
   chooseFolder(kind: "watch" | "archive"): Promise<string | null>;
   watchStart(): Promise<{ watchDir: string; archiveDir: string }>;
   saveFiled(name: string, bytes: ArrayBuffer): Promise<{ ok: boolean; error?: string }>;
+  saveExport(name: string, bytes: ArrayBuffer): Promise<{ ok: boolean; path?: string; error?: string }>;
+  openExport(target: string): Promise<{ ok: boolean; error?: string }>;
+  showExport(target: string): Promise<void>;
   ackProcessed(sourcePath: string | null): Promise<void>;
   onWatchedFile(cb: (payload: { fileName: string; base64: string; sourcePath: string }) => void): () => void;
   onOpenFile(cb: (payload: { fileName: string; base64: string }) => void): () => void;
 }
 
+interface AndroidExportBridge {
+  saveExcel(fileName: string, base64: string): string;
+  openExcel(fileName: string): string;
+}
+
 interface Window {
   erpDesktop?: DesktopBridge;
+  ErpAndroid?: AndroidExportBridge;
 }
