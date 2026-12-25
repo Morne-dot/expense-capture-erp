@@ -1,0 +1,14 @@
+{
+  "name": "expense-capture-cloud",
+  "version": "1.0.0",
+  "private": true,
+  "author": "Morne Rossouw",
+  "type": "module",
+  "description": "Cloud sync server for Expense Capture ERP (phone <-> PC live link)",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

@@ -6,7 +6,7 @@ import {
   Receipt,
   Settings as SettingsIcon,
 } from "lucide-react";
-import type { AppSettings, AppUser, SlipRecord, SlipSource } from "./lib/types";
+import type { AppSettings, AppUser, CloudConfig, SlipRecord, SlipSource, Tombstone } from "./lib/types";
 import { STANDARD_ACCOUNTS, findAccount } from "./lib/accounts";
 import { sha256Hex, newId } from "./lib/hash";
 import { ocrDocument, isSupportedFile } from "./lib/ocr";
@@ -15,6 +15,7 @@ import { createStampedPdf, filedFileName } from "./lib/stamp";
 import { deleteFile, getFile, putFile } from "./lib/idb";
 import { isNativeMobile } from "./lib/camera";
 import { storageGet, storageRemove, storageSet } from "./lib/safeStorage";
+import { allFileKeys, mergeTombstones, syncNow } from "./lib/cloud";
 import SignIn from "./components/SignIn";
 import Inbox from "./components/Inbox";
 import Register from "./components/Register";
@@ -28,6 +29,7 @@ const LS = {
   slips: "erp.slips.v1",
   settings: "erp.settings.v1",
   user: "erp.user.v1",
+  tombstones: "erp.tombstones.v1",
 };
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -68,6 +70,7 @@ export default function App() {
       s.status === "processing" ? { ...s, status: "needs_review", error: s.error ?? "Processing was stopped. Review and confirm the details." } : s,
     ),
   );
+  const [tombstones, setTombstonesState] = useState<Tombstone[]>(() => loadJson<Tombstone[]>(LS.tombstones, []));
   const [tab, setTab] = useState<Tab>("inbox");
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [activeReviewId, setActiveReviewId] = useState<string | null>(null);
@@ -77,6 +80,8 @@ export default function App() {
   const slipsRef = useRef(slips);
   const settingsRef = useRef(settings);
   const userRef = useRef(user);
+  const tombstonesRef = useRef(tombstones);
+  const syncingRef = useRef(false);
 
   useEffect(() => {
     userRef.current = user;
@@ -89,6 +94,16 @@ export default function App() {
   useEffect(() => {
     storageSet(LS.slips, JSON.stringify(slips));
   }, [slips]);
+  useEffect(() => {
+    tombstonesRef.current = tombstones;
+    storageSet(LS.tombstones, JSON.stringify(tombstones));
+  }, [tombstones]);
+
+  const setTombstones = useCallback((updater: (prev: Tombstone[]) => Tombstone[]) => {
+    const next = updater(tombstonesRef.current);
+    tombstonesRef.current = next;
+    setTombstonesState(next);
+  }, []);
 
   const notify = useCallback((message: string, kind: Toast["kind"] = "info") => {
     const id = newId();
@@ -104,7 +119,11 @@ export default function App() {
 
   const updateSlip = useCallback(
     (id: string, patch: Partial<SlipRecord>) => {
-      setSlips((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+      setSlips((prev) =>
+        prev.map((s) =>
+          s.id === id ? { ...s, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() } : s,
+        ),
+      );
     },
     [setSlips],
   );
@@ -183,6 +202,7 @@ export default function App() {
           uploadedAt: now,
           source,
           watchSourcePath: sourcePath,
+          updatedAt: now,
         };
         try {
           await putFile(`original:${id}`, file);
@@ -335,6 +355,7 @@ export default function App() {
       await deleteFile(`original:${id}`).catch(() => undefined);
       await deleteFile(`filed:${id}`).catch(() => undefined);
       setSlips((prev) => prev.filter((s) => s.id !== id));
+      setTombstones((prev) => mergeTombstones(prev, [{ id, updatedAt: new Date().toISOString() }]));
       if (activeReviewId === id) setActiveReviewId(null);
       if (correctingId === id) setCorrectingId(null);
       if (slip?.watchSourcePath && window.erpDesktop) {
@@ -354,13 +375,58 @@ export default function App() {
 
   const handleResetData = useCallback(async () => {
     const all = slipsRef.current;
+    const now = new Date().toISOString();
     for (const s of all) {
       await deleteFile(`original:${s.id}`).catch(() => undefined);
       await deleteFile(`filed:${s.id}`).catch(() => undefined);
     }
+    setTombstones((prev) => mergeTombstones(prev, all.map((s) => ({ id: s.id, updatedAt: now }))));
     setSlips(() => []);
     notify("Local slips removed.", "info");
-  }, [notify, setSlips]);
+  }, [notify, setSlips, setTombstones]);
+
+  const runCloudSync = useCallback(
+    async (announce = false) => {
+      const cloud = settingsRef.current.cloud;
+      if (!cloud?.url || !cloud?.token) return;
+      if (syncingRef.current) return;
+      syncingRef.current = true;
+      try {
+        const localSlips = slipsRef.current;
+        const outcome = await syncNow(
+          cloud,
+          { slips: localSlips, tombstones: tombstonesRef.current, fileKeys: allFileKeys(localSlips) },
+          {
+            getFile: (key) => getFile(key),
+            putFile: (key, blob) => putFile(key, blob),
+            deleteFile: (key) => deleteFile(key),
+          },
+        );
+        setTombstones(() => outcome.tombstones);
+        setSlips(() => outcome.slips);
+        if (announce) {
+          notify(`Cloud sync done. ${outcome.uploaded} file(s) up, ${outcome.downloaded} down.`, "success");
+        }
+      } catch (err) {
+        if (announce) notify(err instanceof Error ? err.message : "Cloud sync failed.", "error");
+      } finally {
+        syncingRef.current = false;
+      }
+    },
+    [notify, setSlips, setTombstones],
+  );
+
+  useEffect(() => {
+    const cloud = settings.cloud;
+    if (!cloud?.url || !cloud?.token) return;
+    void runCloudSync(false);
+    const timer = window.setInterval(() => void runCloudSync(false), 3000);
+    return () => window.clearInterval(timer);
+  }, [settings.cloud?.url, settings.cloud?.token, runCloudSync]);
+
+  const handleCloudChange = useCallback((cloud: CloudConfig | undefined) => {
+    setSettings((prev) => ({ ...prev, cloud }));
+  }, []);
 
   const activeTab = tab;
 
@@ -478,6 +544,8 @@ export default function App() {
             onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
             onResetData={handleResetData}
             onNotify={notify}
+            onCloudChange={handleCloudChange}
+            onCloudSyncNow={() => void runCloudSync(true)}
           />
         )}
       </main>

@@ -31,6 +31,19 @@ export interface SlipRecord {
   error?: string;
   filedFileName?: string;
   watchSourcePath?: string | null;
+  updatedAt?: string;
+}
+
+export interface Tombstone {
+  id: string;
+  updatedAt: string;
+}
+
+export interface CloudConfig {
+  url: string;
+  email: string;
+  name?: string;
+  token: string;
 }
 
 export interface AppUser {
@@ -46,4 +59,5 @@ export interface AppSettings {
   accounts: ExpenseAccount[];
   watchDir?: string;
   archiveDir?: string;
+  cloud?: CloudConfig;
 }

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  Cloud,
   FolderOpen,
   HardDrive,
   LoaderCircle,
@@ -8,7 +9,8 @@ import {
   Smartphone,
   Trash2,
 } from "lucide-react";
-import type { AppSettings, ExpenseAccount, SlipRecord } from "../lib/types";
+import type { AppSettings, CloudConfig, ExpenseAccount, SlipRecord } from "../lib/types";
+import { cloudLogin, cloudRegister } from "../lib/cloud";
 
 interface Props {
   settings: AppSettings;
@@ -16,6 +18,8 @@ interface Props {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onResetData: () => void | Promise<void>;
   onNotify: (message: string, kind?: "info" | "success" | "error" | "warning") => void;
+  onCloudChange: (cloud: CloudConfig | undefined) => void;
+  onCloudSyncNow: () => void;
 }
 
 const CURRENCIES = ["ZAR", "USD", "EUR", "GBP", "KES", "NGN", "GHS", "AUD", "CAD", "INR"];
@@ -26,10 +30,18 @@ export default function Settings({
   onUpdateSettings,
   onResetData,
   onNotify,
+  onCloudChange,
+  onCloudSyncNow,
 }: Props) {
   const [newNumber, setNewNumber] = useState("");
   const [newName, setNewName] = useState("");
   const [folderBusy, setFolderBusy] = useState<string | null>(null);
+  const [cloudUrl, setCloudUrl] = useState(settings.cloud?.url || "");
+  const [cloudEmail, setCloudEmail] = useState(settings.cloud?.email || "");
+  const [cloudName, setCloudName] = useState(settings.cloud?.name || "");
+  const [cloudPassword, setCloudPassword] = useState("");
+  const [cloudBusy, setCloudBusy] = useState<string | null>(null);
+  const cloudConnected = Boolean(settings.cloud?.url && settings.cloud?.token);
   const bridge = window.erpDesktop;
   const posted = slips.filter((s) => s.status === "posted");
   const filedCount = posted.filter((s) => s.filedFileName).length;
@@ -71,6 +83,36 @@ export default function Settings({
     onUpdateSettings({ accounts: settings.accounts.filter((a) => a.number !== number) });
   }
 
+  async function connectCloud(mode: "login" | "register") {
+    const url = cloudUrl.trim().replace(/\/+$/, "");
+    if (!/^https?:\/\//i.test(url)) {
+      onNotify("Server address must start with http:// or https://", "error");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cloudEmail.trim())) {
+      onNotify("Enter a valid email address.", "error");
+      return;
+    }
+    if (cloudPassword.length < 6) {
+      onNotify("Password must be at least 6 characters.", "error");
+      return;
+    }
+    setCloudBusy(mode);
+    try {
+      const res =
+        mode === "login"
+          ? await cloudLogin(url, cloudEmail.trim(), cloudPassword)
+          : await cloudRegister(url, cloudEmail.trim(), cloudName.trim(), cloudPassword);
+      onCloudChange({ url, email: res.user.email, name: res.user.name, token: res.token });
+      setCloudPassword("");
+      onNotify(mode === "login" ? "Cloud link connected." : "Cloud account created and connected.", "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not reach the cloud server.", "error");
+    } finally {
+      setCloudBusy(null);
+    }
+  }
+
   async function chooseFolder(kind: "watch" | "archive") {
     if (!bridge) return;
     setFolderBusy(kind);
@@ -104,7 +146,7 @@ export default function Settings({
             <span className="stat-icon amber"><HardDrive size={18} /></span>
             <div>
               <h2>Storage on this device</h2>
-              <p className="muted">Data is saved locally on this device. No cloud sync.</p>
+              <p className="muted">Data is saved on this device. Add a cloud link below to sync your phone and PC.</p>
             </div>
           </div>
           <span className={`status-pill ${bridge ? "ok" : "off"}`}>{bridge ? "Windows app" : "Web / phone"}</span>
@@ -153,10 +195,81 @@ export default function Settings({
           <Smartphone size={17} />
           <span>
             {bridge
-              ? "Phone camera capture is in the Android app. Both apps store data locally on each device."
-              : "On Android, the app opens the phone camera to scan slips. Files are stored locally on this device."}
+              ? "Phone camera capture is in the Android app. Connect the cloud link below to share slips and PDFs between the phone and this PC."
+              : "On Android, the app opens the phone camera to scan slips. Connect the cloud link below to share data with your PC."}
           </span>
         </div>
+      </section>
+
+      <section className="card settings-card">
+        <div className="card-head">
+          <div className="card-title-with-icon">
+            <span className="stat-icon teal"><Cloud size={18} /></span>
+            <div>
+              <h2>Cloud link (phone and PC)</h2>
+              <p className="muted">Sign both devices in to the same cloud account. Slips, PDFs and the register sync live every 3 seconds.</p>
+            </div>
+          </div>
+          <span className={`status-pill ${cloudConnected ? "ok" : "off"}`}>{cloudConnected ? "Connected" : "Not linked"}</span>
+        </div>
+
+        {cloudConnected ? (
+          <>
+            <div className="folder-row">
+              <div>
+                <span>Connected account</span>
+                <strong>{settings.cloud?.email}</strong>
+              </div>
+              <button className="btn btn-ghost btn-sm" onClick={onCloudSyncNow}>Sync now</button>
+            </div>
+            <div className="folder-row">
+              <div>
+                <span>Server</span>
+                <strong>{settings.cloud?.url}</strong>
+              </div>
+              <button
+                className="btn btn-danger-ghost btn-sm"
+                onClick={() => {
+                  onCloudChange(undefined);
+                  onNotify("Cloud link disconnected. Data stays on this device.", "info");
+                }}
+              >
+                Disconnect
+              </button>
+            </div>
+            <p className="hint">Use the same server, email and password in the Android app to link the phone and this PC.</p>
+          </>
+        ) : (
+          <>
+            <div className="field-grid two">
+              <label className="field">
+                <span>Cloud server address</span>
+                <input value={cloudUrl} onChange={(e) => setCloudUrl(e.target.value)} placeholder="https://your-server.onrender.com" autoComplete="url" />
+              </label>
+              <label className="field">
+                <span>Email</span>
+                <input value={cloudEmail} onChange={(e) => setCloudEmail(e.target.value)} placeholder="you@company.com" type="email" autoComplete="username" />
+              </label>
+              <label className="field">
+                <span>Name (new account)</span>
+                <input value={cloudName} onChange={(e) => setCloudName(e.target.value)} placeholder="Your name" />
+              </label>
+              <label className="field">
+                <span>Password</span>
+                <input value={cloudPassword} onChange={(e) => setCloudPassword(e.target.value)} placeholder="At least 6 characters" type="password" autoComplete="current-password" />
+              </label>
+            </div>
+            <div className="button-row">
+              <button className="btn btn-primary" onClick={() => void connectCloud("login")} disabled={cloudBusy !== null}>
+                {cloudBusy === "login" ? <LoaderCircle size={15} className="spin" /> : <Cloud size={15} />} Connect
+              </button>
+              <button className="btn btn-ghost" onClick={() => void connectCloud("register")} disabled={cloudBusy !== null}>
+                {cloudBusy === "register" ? <LoaderCircle size={15} className="spin" /> : <Cloud size={15} />} Create account
+              </button>
+            </div>
+            <p className="hint">Create the account on one device. On the other device, enter the same server, email and password and press Connect.</p>
+          </>
+        )}
       </section>
 
       <section className="card settings-card">

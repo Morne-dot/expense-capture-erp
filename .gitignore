@@ -11,3 +11,5 @@ android/.idea/
 .env.local
 *.log
 /freebuff-sites-build/
+server/data/
+
