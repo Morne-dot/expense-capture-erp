@@ -357,7 +357,7 @@ export default function Settings({
         </p>
       </section>
 
-      <p className="foot-note">Expense Capture ERP v{APP_VERSION}</p>
+              <p className="foot-note">Expense Capture ERP v{APP_VERSION} · Copyright Morné Rossouw @ Omni-Tech 2026</p>
     </div>
   );
 }

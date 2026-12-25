@@ -62,7 +62,7 @@ export default function SignIn({ onLocal, onError }: Props) {
             <button className="btn btn-primary btn-block" type="submit">Start local session</button>
           </form>
         </div>
-        <p className="signin-foot">Expense Capture ERP · Works on Windows, web and Android</p>
+        <p className="signin-foot">Expense Capture ERP · Works on Windows, web and Android · Copyright Morné Rossouw @ Omni-Tech 2026</p>
       </div>
     </div>
   );

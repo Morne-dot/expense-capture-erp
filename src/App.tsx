@@ -512,6 +512,7 @@ export default function App() {
           ))}
         </nav>
         <div className="sidebar-foot">
+          <div className="copyright">Copyright Morné Rossouw @ Omni-Tech 2026</div>
           <div className="cloud-pill">
             <span>{settings.cloud?.token ? "Cloud linked" : "Local only"}</span>
           </div>

@@ -246,7 +246,7 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
       </section>
 
       <p className="foot-note">
-        Working locally. Data is stored on this device.
+        Working locally. Data is stored on this device. · Copyright Morné Rossouw @ Omni-Tech 2026
       </p>
 
       {exportResult && (

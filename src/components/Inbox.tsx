@@ -283,7 +283,7 @@ export default function Inbox({
       )}
 
       <p className="foot-note">
-        Signed in as {user.email}. {desktop ? "Windows desktop mode is on." : nativeMobile ? "Android camera mode is on." : "Web mode is on."} All posted lines land in one shared register.
+        Signed in as {user.email}. {desktop ? "Windows desktop mode is on." : nativeMobile ? "Android camera mode is on." : "Web mode is on."} · Copyright Morné Rossouw @ Omni-Tech 2026. All posted lines land in one shared register.
       </p>
     </div>
   );
