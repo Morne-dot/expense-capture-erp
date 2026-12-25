@@ -1,34 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
-  Cloud,
   Inbox as InboxIcon,
   LogOut,
   Receipt,
   Settings as SettingsIcon,
-  WifiOff,
 } from "lucide-react";
-import type { AppSettings, AppUser, ExpenseAccount, GoogleState, SlipRecord, SlipSource } from "./lib/types";
+import type { AppSettings, AppUser, SlipRecord, SlipSource } from "./lib/types";
 import { STANDARD_ACCOUNTS, findAccount } from "./lib/accounts";
 import { sha256Hex, newId } from "./lib/hash";
 import { ocrDocument, isSupportedFile } from "./lib/ocr";
 import { parseSlip, supplierKey, todayIso } from "./lib/parse";
 import { createStampedPdf, filedFileName } from "./lib/stamp";
 import { deleteFile, getFile, putFile } from "./lib/idb";
-import {
-  isGoogleConfigured,
-  isGoogleAuthError,
-  refreshGoogleAccessToken,
-  setGoogleAccessToken,
-  setGoogleRefresher,
-  signInWithGoogle,
-  ensureDriveFolder,
-  uploadPdfToDrive,
-  ensureRegisterSheet,
-  syncRegisterSheet,
-  type GoogleToken,
-  type SheetRow,
-} from "./lib/google";
 import { isNativeMobile } from "./lib/camera";
 import { storageGet, storageRemove, storageSet } from "./lib/safeStorage";
 import SignIn from "./components/SignIn";
@@ -44,11 +28,9 @@ const LS = {
   slips: "erp.slips.v1",
   settings: "erp.settings.v1",
   user: "erp.user.v1",
-  google: "erp.google.v1",
 };
 
 const DEFAULT_SETTINGS: AppSettings = {
-  folderName: (import.meta.env.VITE_GOOGLE_FOLDER ?? "ExpenseERP").trim() || "ExpenseERP",
   currency: "ZAR",
   accounts: STANDARD_ACCOUNTS,
 };
@@ -71,26 +53,6 @@ function base64ToFile(base64: string, fileName: string): File {
   return new File([bytes], fileName, { type });
 }
 
-function toSheetRow(s: SlipRecord, currency: string, accounts: ExpenseAccount[]): SheetRow {
-  const account = accounts.find((a) => a.number === s.accountNumber);
-  return {
-    date: s.date,
-    month: s.date.slice(0, 7),
-    supplier: s.supplier,
-    accountNumber: s.accountNumber,
-    accountName: account?.name ?? s.accountName,
-    amount: s.amountCents / 100,
-    currency,
-    source: s.source,
-    pdfFile: s.filedFileName ?? "",
-    driveFileId: s.driveFileId ?? "",
-    fileHash: s.fileHash,
-    processedOn: s.processedOn ?? "",
-    postedAt: s.postedAt ?? "",
-    postedBy: s.postedBy ?? "",
-  };
-}
-
 export default function App() {
   const [user, setUser] = useState<AppUser | null>(() => loadJson<AppUser | null>(LS.user, null));
   const [settings, setSettings] = useState<AppSettings>(() => {
@@ -106,20 +68,15 @@ export default function App() {
       s.status === "processing" ? { ...s, status: "needs_review", error: s.error ?? "Processing was stopped. Review and confirm the details." } : s,
     ),
   );
-  const [google, setGoogle] = useState<GoogleState>(() => loadJson<GoogleState>(LS.google, { connected: false }));
   const [tab, setTab] = useState<Tab>("inbox");
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [activeReviewId, setActiveReviewId] = useState<string | null>(null);
   const [correctingId, setCorrectingId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [busySignIn, setBusySignIn] = useState(false);
 
   const slipsRef = useRef(slips);
   const settingsRef = useRef(settings);
-  const googleRef = useRef(google);
   const userRef = useRef(user);
-  const dismissedRef = useRef<Set<string>>(new Set());
-  const ocrChainRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     userRef.current = user;
@@ -140,7 +97,6 @@ export default function App() {
   }, []);
 
   const setSlips = useCallback((updater: (prev: SlipRecord[]) => SlipRecord[]) => {
-    // Keep the ref in step at once, so a sync started right after an update sees it.
     const next = updater(slipsRef.current);
     slipsRef.current = next;
     setSlipsState(next);
@@ -153,185 +109,7 @@ export default function App() {
     [setSlips],
   );
 
-  const applyGoogle = useCallback((next: GoogleState) => {
-    googleRef.current = next;
-    setGoogle(next);
-    storageSet(LS.google, JSON.stringify(next));
-    setGoogleAccessToken(
-      next.connected && next.accessToken ? { accessToken: next.accessToken, expiresAt: next.expiresAt ?? 0 } : null,
-    );
-  }, []);
-
-  const refreshGoogleSession = useCallback(async (): Promise<GoogleToken | null> => {
-    const g = googleRef.current;
-    if (!g.connected) return null;
-    const next = await refreshGoogleAccessToken(g.email);
-    if (!next) return null;
-    applyGoogle({ ...googleRef.current, accessToken: next.accessToken, expiresAt: next.expiresAt });
-    return next;
-  }, [applyGoogle]);
-
-  useEffect(() => {
-    setGoogleAccessToken(
-      google.connected && google.accessToken ? { accessToken: google.accessToken, expiresAt: google.expiresAt ?? 0 } : null,
-    );
-    setGoogleRefresher(refreshGoogleSession);
-    return () => setGoogleRefresher(null);
-  }, [google, refreshGoogleSession]);
-
-  const runSync = useCallback(
-    async (pushAll: boolean): Promise<boolean> => {
-      const g = googleRef.current;
-      if (!g.connected) {
-        notify("Connect Google first to sync with Drive and Sheets.", "error");
-        return false;
-      }
-      if (!isGoogleConfigured()) {
-        notify("Google sign-in is not configured. Set VITE_GOOGLE_CLIENT_ID and rebuild.", "error");
-        return false;
-      }
-      try {
-        const s = settingsRef.current;
-        const folderId = await ensureDriveFolder(s.folderName, g.folderId ?? s.googleFolderId);
-        const sheetId = await ensureRegisterSheet(g.sheetId ?? s.googleSheetId);
-        const posted = slipsRef.current.filter((r) => r.status === "posted");
-        let missingPdf = 0;
-        for (const slip of posted) {
-          if (!pushAll && slip.driveFileId) continue;
-          const pdf = await getFile(`filed:${slip.id}`);
-          if (!pdf) {
-            missingPdf++;
-            continue;
-          }
-          const fileName = slip.filedFileName ?? `${slip.date}_${slip.fileHash.slice(0, 8)}.pdf`;
-          const driveId = await uploadPdfToDrive(folderId, fileName, pdf, pushAll ? slip.driveFileId : undefined);
-          // Save each upload at once, so a later failure cannot cause a second copy on the next sync.
-          updateSlip(slip.id, { driveFileId: driveId });
-        }
-        const rows = slipsRef.current
-          .filter((r) => r.status === "posted")
-          .map((slip) => toSheetRow(slip, s.currency, s.accounts));
-        await syncRegisterSheet(sheetId, rows);
-        setSlips((prev) => prev.map((r) => (r.status === "posted" ? { ...r, sheetSynced: true } : r)));
-        applyGoogle({ ...googleRef.current, folderId, sheetId });
-        setSettings((prev) => ({ ...prev, googleFolderId: folderId, googleSheetId: sheetId }));
-        if (missingPdf) {
-          notify(`${missingPdf} posted line${missingPdf === 1 ? " has" : "s have"} no local PDF copy to upload.`, "warning");
-        }
-        return true;
-      } catch (err) {
-        if (isGoogleAuthError(err)) {
-          applyGoogle({ ...googleRef.current, connected: false, accessToken: undefined });
-          notify("Google session expired. Connect Google again in Settings.", "error");
-          return false;
-        }
-        notify(err instanceof Error ? err.message : "Google sync failed.", "error");
-        return false;
-      }
-    },
-    [applyGoogle, notify, setSlips, updateSlip],
-  );
-
-  // Sync chain: one sync at a time, triggered manually or when files appear in watch folder.
-  const syncChainRef = useRef<Promise<boolean>>(Promise.resolve(true));
-  const syncGoogle = useCallback(
-    (pushAll = false): Promise<boolean> => {
-      const next = syncChainRef.current.then(
-        () => runSync(pushAll),
-        () => runSync(pushAll),
-      );
-      syncChainRef.current = next.catch(() => false);
-      return next;
-    },
-    [runSync],
-  );
-
-  // Sync queue: files waiting to be synced to Google Drive/Sheet.
-  // On phone these are stored locally; on desktop they come from the watch folder.
-  const syncQueueRef = useRef<Map<string, SlipRecord>>(new Map()  );
-
-  // Run sync for queued slips: pushes them to Google Drive and updates the sheet.
-  const runSyncFromQueue = useCallback(
-    async (pushAll: boolean, ids: string[]): Promise<boolean> => {
-      if (!googleRef.current.connected) {
-        notify("Google not connected. Connect Google first.", "error");
-        return false;
-      }
-      try {
-        // Collect PDFs and slip data for syncing.
-        const slipsToSync: SlipRecord[] = [];
-        for (const id of ids) {
-          const slip = slipsRef.current.find((s) => s.id === id);
-          if (slip && slip.status === "posted") {
-            slipsToSync.push(slip);
-          }
-        }
-        if (!slipsToSync.length) return true;
-        // Sync the register sheet with all posted slips (or just the queued ones if pushAll is false).
-        const slipsForSheet = pushAll ? slips.filter((s) => s.status === "posted") : slipsToSync;
-        await syncRegisterSheet(google.sheetId ?? "", slipsForSheet.map((s) => {
-          return {
-            date: s.date,
-            month: s.date.slice(0, 7),
-            supplier: s.supplier,
-            accountNumber: s.accountNumber,
-            accountName: s.accountName,
-            amount: s.amountCents / 100,
-            currency: settings.currency,
-            source: s.source ?? "local",
-            pdfFile: s.filedFileName ?? "",
-            driveFileId: s.driveFileId ?? "",
-            fileHash: s.fileHash,
-            processedOn: s.processedOn ?? todayIso(),
-            postedAt: s.postedAt ?? todayIso(),
-            postedBy: s.postedBy ?? "local",
-          };
-        }));
-        // Upload PDFs to Drive if they have a folder ID.
-        if (google.folderId) {
-          for (const slip of slipsToSync) {
-            const original = await getFile(`filed:${slip.id}`);
-            if (original && slip.driveFileId) {
-              await uploadPdfToDrive(google.folderId, slip.filedFileName ?? `${slip.id}.pdf`, original, slip.driveFileId);
-            }
-          }
-        }
-        // Clear the sync queue after successful sync.
-        for (const id of ids) {
-          syncQueueRef.current.delete(id);
-        }
-        notify("Synced slips to Google Drive and Sheet.", "success");
-        return true;
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : "Sync failed";
-        notify(`Sync error: ${detail}`, "error");
-        return false;
-      }
-    },
-    [google, syncRegisterSheet, uploadPdfToDrive, notify],
-  );
-
-  // Sync queue: moves slips from local storage to Google Drive/Sheet.
-  // On phone: syncs queued slips. On desktop: syncs from watch folder.
-  const syncGoogleFromQueue = useCallback(
-    (pushAll = false): Promise<boolean> => {
-      // Get slips from sync queue that are posted and have driveFileId or need creating.
-      const queuedIds = Array.from(syncQueueRef.current.keys()).filter(
-        (id) => {
-          const slip = slipsRef.current.find((s) => s.id === id);
-          return slip && slip.status === "posted" && slip.driveFileId;
-        },
-      );
-      if (!queuedIds.length) return Promise.resolve(true);
-      const next = syncChainRef.current.then(() => runSyncFromQueue(pushAll, queuedIds));
-      syncChainRef.current = next.catch(() => false);
-      return next;
-    },
-    [runSyncFromQueue],
-  );
-
   const runOcr = useCallback(
-
     async (id: string, file: File) => {
       try {
         const text = await ocrDocument(file, file.name, (p) => setProgress((prev) => ({ ...prev, [id]: p })));
@@ -379,14 +157,11 @@ export default function App() {
       let queued = 0;
       let duplicates = 0;
       for (const file of accepted) {
-        const hash = await sha256Hex(file);
-        const dup = slipsRef.current.find((s) => s.fileHash === hash);
-        if (dup) {
+        const data = await file.arrayBuffer();
+        const hash = await sha256Hex(data);
+        const duplicate = slipsRef.current.some((s) => s.fileHash === hash);
+        if (duplicate) {
           duplicates++;
-          notify(
-            `Duplicate skipped: ${file.name} is the same file as a slip captured on ${dup.uploadedAt.slice(0, 10)}.`,
-            "warning",
-          );
           continue;
         }
         const id = newId();
@@ -395,7 +170,7 @@ export default function App() {
         const record: SlipRecord = {
           id,
           fileName: file.name,
-          contentType: file.type || (isSupportedFile(file) ? "application/octet-stream" : "image/jpeg"),
+          contentType: file.type || "application/octet-stream",
           fileHash: hash,
           supplier: "",
           supplierKey: "",
@@ -415,8 +190,6 @@ export default function App() {
           notify(`Could not store ${file.name} locally.`, "error");
           continue;
         }
-        // Add to sync queue for later Google sync (phone) or immediate processing (desktop).
-        syncQueueRef.current.set(id, record);
         setSlips((prev) => [record, ...prev]);
         setProgress((prev) => ({ ...prev, [id]: 0 }));
         queued++;
@@ -433,16 +206,18 @@ export default function App() {
     [notify, runOcr, setSlips],
   );
 
-  // Auto-open the review popup for the next slip that needs attention.
+  const ocrChainRef = useRef<Promise<void>>(Promise.resolve());
+
   const firstPending = useMemo(
     () => slips.find((s) => s.status === "needs_review" && !dismissedRef.current.has(s.id)),
     [slips],
   );
+  const dismissedRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (!activeReviewId && !correctingId && firstPending) setActiveReviewId(firstPending.id);
   }, [activeReviewId, correctingId, firstPending]);
 
-  // Listen to the Windows desktop bridge: watched folder files and "open with".
   useEffect(() => {
     const bridge = window.erpDesktop;
     if (!bridge) return;
@@ -513,7 +288,6 @@ export default function App() {
         setActiveReviewId(null);
         notify("Slip stamped and posted to the register.", "success");
 
-        // Desktop: write the stamped PDF to the archive folder and clear the watched original.
         const bridge = window.erpDesktop;
         if (bridge) {
           try {
@@ -525,8 +299,6 @@ export default function App() {
             notify(err instanceof Error ? err.message : "Could not file the PDF on this PC.", "error");
           }
         }
-        // Add to sync queue instead of immediate Google sync.
-        syncQueueRef.current.set(id, slip);
       } catch (err) {
         const detail = err instanceof Error ? err.message : typeof err === "object" && err && "message" in err ? String((err as { message: unknown }).message) : String(err);
         notify(`Could not post this slip. ${detail}`, "error");
@@ -553,9 +325,8 @@ export default function App() {
       });
       setCorrectingId(null);
       notify("Line corrected.", "success");
-      if (googleRef.current.connected) void syncGoogle(false);
     },
-    [notify, syncGoogle, updateSlip],
+    [notify, updateSlip],
   );
 
   const handleDiscard = useCallback(
@@ -574,43 +345,12 @@ export default function App() {
     [activeReviewId, correctingId, notify, setSlips],
   );
 
-  const handleGoogleSignIn = useCallback(async () => {
-    setBusySignIn(true);
-    try {
-      if (!isGoogleConfigured()) {
-        notify("Google sign-in is not configured. Set VITE_GOOGLE_CLIENT_ID and rebuild.", "error");
-        return;
-      }
-      const profile = await signInWithGoogle();
-      const nextUser: AppUser = { email: profile.email, name: profile.name, picture: profile.picture, mode: "google" };
-      userRef.current = nextUser;
-      storageSet(LS.user, JSON.stringify(nextUser));
-      setUser(nextUser);
-      applyGoogle({
-        connected: true,
-        accessToken: profile.accessToken,
-        expiresAt: profile.expiresAt,
-        email: profile.email,
-        name: profile.name,
-        picture: profile.picture,
-      });
-      notify(`Connected as ${profile.email}.`, "success");
-      const ok = await syncGoogle(false);
-      if (ok) notify("Google Drive and Google Sheet are ready.", "success");
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Google sign-in failed.", "error");
-    } finally {
-      setBusySignIn(false);
-    }
-  }, [applyGoogle, notify, syncGoogle]);
-
   const handleSignOut = useCallback(() => {
     storageRemove(LS.user);
     setUser(null);
-    applyGoogle({ connected: false });
     setActiveReviewId(null);
     setCorrectingId(null);
-  }, [applyGoogle]);
+  }, []);
 
   const handleResetData = useCallback(async () => {
     const all = slipsRef.current;
@@ -628,9 +368,7 @@ export default function App() {
     return (
       <>
         <SignIn
-          busy={busySignIn}
-          googleConfigured={isGoogleConfigured()}
-          onGoogle={handleGoogleSignIn}
+          busy={false}
           onLocal={(email, name) => {
             setUser({ email, name, mode: "local" });
             notify("Signed in in local mode. Data stays on this device.", "info");
@@ -673,16 +411,10 @@ export default function App() {
         </nav>
         <div className="sidebar-foot">
           <div className="cloud-pill">
-            {google.connected && (google.expiresAt ?? 0) > Date.now() ? (
-              <><Cloud size={14} /> Google synced</>
-            ) : google.connected ? (
-              <><WifiOff size={14} /> Google session expired</>
-            ) : (
-              <><WifiOff size={14} /> Local only</>
-            )}
+            <span>Local only</span>
           </div>
           <div className="user-card">
-            {user.picture ? <img src={user.picture} alt="" referrerPolicy="no-referrer" /> : <span className="avatar">{(user.name || user.email).slice(0, 1).toUpperCase()}</span>}
+            <span className="avatar">{(user.name || user.email).slice(0, 1).toUpperCase()}</span>
             <div>
               <strong>{user.name}</strong>
               <small>{user.email}</small>
@@ -735,29 +467,15 @@ export default function App() {
             slips={slips.filter((s) => s.status === "posted")}
             settings={settings}
             onCorrect={(id) => setCorrectingId(id)}
-            onSync={() => void syncGoogleFromQueue(false)}
-            googleConnected={google.connected}
-            sheetId={google.sheetId ?? settings.googleSheetId}
             onNotify={notify}
           />
         )}
 
         {activeTab === "settings" && (
           <Settings
-            user={user}
-            google={google}
             settings={settings}
             slips={slips}
-            googleConfigured={isGoogleConfigured()}
-            busySignIn={busySignIn}
             onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
-            onGoogleSignIn={handleGoogleSignIn}
-            onGoogleDisconnect={() => {
-              applyGoogle({ ...googleRef.current, connected: false, accessToken: undefined });
-              notify("Google disconnected. Local data is unchanged.", "info");
-            }}
-            onSyncNow={() => void syncGoogleFromQueue(false)}
-            onPushAll={() => void syncGoogleFromQueue(true)}
             onResetData={handleResetData}
             onNotify={notify}
           />

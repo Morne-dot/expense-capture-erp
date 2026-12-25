@@ -1,32 +1,19 @@
 import { useState } from "react";
 import {
-  Cloud,
-  CloudOff,
   FolderOpen,
   HardDrive,
-  KeyRound,
   LoaderCircle,
   Plus,
-  RefreshCw,
   ShieldCheck,
   Smartphone,
   Trash2,
 } from "lucide-react";
-import type { AppSettings, AppUser, ExpenseAccount, GoogleState, SlipRecord } from "../lib/types";
-import { driveFileLink } from "../lib/google";
+import type { AppSettings, ExpenseAccount, SlipRecord } from "../lib/types";
 
 interface Props {
-  user: AppUser;
-  google: GoogleState;
   settings: AppSettings;
   slips: SlipRecord[];
-  googleConfigured: boolean;
-  busySignIn: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onGoogleSignIn: () => void;
-  onGoogleDisconnect: () => void;
-  onSyncNow: () => void;
-  onPushAll: () => void;
   onResetData: () => void | Promise<void>;
   onNotify: (message: string, kind?: "info" | "success" | "error" | "warning") => void;
 }
@@ -34,25 +21,15 @@ interface Props {
 const CURRENCIES = ["ZAR", "USD", "EUR", "GBP", "KES", "NGN", "GHS", "AUD", "CAD", "INR"];
 
 export default function Settings({
-  user,
-  google,
   settings,
   slips,
-  googleConfigured,
-  busySignIn,
   onUpdateSettings,
-  onGoogleSignIn,
-  onGoogleDisconnect,
-  onSyncNow,
-  onPushAll,
   onResetData,
   onNotify,
 }: Props) {
   const [newNumber, setNewNumber] = useState("");
   const [newName, setNewName] = useState("");
   const [folderBusy, setFolderBusy] = useState<string | null>(null);
-  const hasSession = google.connected;
-  const connected = hasSession && (google.expiresAt ?? 0) > Date.now();
   const bridge = window.erpDesktop;
   const posted = slips.filter((s) => s.status === "posted");
   const filedCount = posted.filter((s) => s.filedFileName).length;
@@ -117,118 +94,29 @@ export default function Settings({
         <div>
           <p className="eyebrow">Setup</p>
           <h1>Settings</h1>
-          <p className="muted">Connect Google, choose savings folders, and manage the expense account list used in the review popup.</p>
+          <p className="muted">Choose savings folders, set currency, and manage the expense account list used in the review popup.</p>
         </div>
       </header>
 
       <section className="card settings-card">
         <div className="card-head">
           <div className="card-title-with-icon">
-            <span className="stat-icon teal"><Cloud size={18} /></span>
+            <span className="stat-icon amber"><HardDrive size={18} /></span>
             <div>
-              <h2>Google account, Drive and Sheets</h2>
-              <p className="muted">Gmail sign-in connects Google Sheets and Google Drive. The shared folder holds stamped PDFs and the register sheet.</p>
+              <h2>Storage on this device</h2>
+              <p className="muted">Data is saved locally on this device. No cloud sync.</p>
             </div>
           </div>
-          {connected ? (
-            <span className="status-pill ok"><Cloud size={14} /> Connected</span>
-          ) : hasSession ? (
-            <span className="status-pill off"><CloudOff size={14} /> Session expired</span>
-          ) : (
-            <span className="status-pill off"><CloudOff size={14} /> Not connected</span>
-          )}
+          <span className={`status-pill ${bridge ? "ok" : "off"}`}>{bridge ? "Windows app" : "Web / phone"}</span>
         </div>
 
-        {hasSession ? (
-          <>
-            <div className="kv-grid">
-              <div><span>Account</span><strong>{google.email ?? user.email}</strong></div>
-              <div><span>Drive folder</span><strong>{settings.folderName}</strong></div>
-              <div>
-                <span>Google Sheet</span>
-                <strong>
-                  {(google.sheetId ?? settings.googleSheetId) ? (
-                    <a href={`https://docs.google.com/spreadsheets/d/${google.sheetId ?? settings.googleSheetId}`} target="_blank" rel="noopener noreferrer">
-                      Open Expense Capture Register
-                    </a>
-                  ) : "Created on first sync"}
-                </strong>
-              </div>
-              <div><span>Token valid until</span><strong>{new Date(google.expiresAt ?? 0).toLocaleTimeString()}</strong></div>
-            </div>
-            {!connected && (
-              <div className="banner banner-info">
-                <KeyRound size={17} />
-                <span>Your Google session expired. Sync tries a silent reconnect first. If Google asks for a sign-in, reconnect below.</span>
-              </div>
-            )}
-            <div className="button-row">
-              <button className="btn btn-primary" onClick={onSyncNow}><RefreshCw size={16} /> Sync unposted files</button>
-              <button className="btn btn-ghost" onClick={onPushAll}><RefreshCw size={16} /> Re-upload all PDFs and sheet</button>
-              {!connected && (
-                <button className="btn btn-google" onClick={onGoogleSignIn} disabled={busySignIn || !googleConfigured}>
-                  {busySignIn ? <LoaderCircle size={17} className="spin" /> : <Cloud size={17} />}
-                  Reconnect Google
-                </button>
-              )}
-              <button className="btn btn-danger-ghost" onClick={onGoogleDisconnect}>Disconnect</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="banner banner-info">
-              <KeyRound size={17} />
-              <span>
-                {googleConfigured
-                  ? "Sign in with your Gmail account to give the app access to its own folder in Drive and a register spreadsheet."
-                  : "Google sign-in is not configured in this build. Set VITE_GOOGLE_CLIENT_ID to your Google OAuth web client ID, then rebuild. Local mode works without it."}
-              </span>
-            </div>
-            <div className="button-row">
-              <button className="btn btn-google" onClick={onGoogleSignIn} disabled={busySignIn || !googleConfigured}>
-                {busySignIn ? <LoaderCircle size={17} className="spin" /> : <Cloud size={17} />}
-                Connect with Google
-              </button>
-              {google.expiresAt && (google.expiresAt ?? 0) <= Date.now() && (
-                <span className="hint">Your Google session expired. Connect again.</span>
-              )}
-            </div>
-          </>
-        )}
-
         <div className="field-grid two">
-          <label className="field">
-            <span>Drive folder name</span>
-            <input
-              value={settings.folderName}
-              onChange={(e) => onUpdateSettings({ folderName: e.target.value })}
-              onBlur={(e) => {
-                if (!e.target.value.trim()) onUpdateSettings({ folderName: "ExpenseERP" });
-              }}
-            />
-          </label>
           <label className="field">
             <span>Currency</span>
             <select value={settings.currency} onChange={(e) => onUpdateSettings({ currency: e.target.value })}>
               {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </label>
-        </div>
-        <p className="hint">
-          In Google Drive the app uses the folder <code>{settings.folderName || "ExpenseERP"}</code> for stamped PDFs and one spreadsheet called "Expense Capture Register". Both Windows and Android use the same Google account and folder.
-        </p>
-      </section>
-
-      <section className="card settings-card">
-        <div className="card-head">
-          <div className="card-title-with-icon">
-            <span className="stat-icon amber"><HardDrive size={18} /></span>
-            <div>
-              <h2>Storage on this PC</h2>
-              <p className="muted">Choose where the Windows app watches for new scans and where it files the stamped PDFs.</p>
-            </div>
-          </div>
-          <span className={`status-pill ${bridge ? "ok" : "off"}`}>{bridge ? "Windows app" : "Web / phone"}</span>
         </div>
 
         {bridge ? (
@@ -257,7 +145,7 @@ export default function Settings({
           </>
         ) : (
           <p className="hint">
-            Folder watching and local PDF filing are available in the Windows desktop app. In the browser and the Android app, stamped PDFs are stored in the app and synced to Google Drive when connected.
+            Folder watching and local PDF filing are available in the Windows desktop app. In the browser and the Android app, stamped PDFs are stored in the app.
           </p>
         )}
 
@@ -265,8 +153,8 @@ export default function Settings({
           <Smartphone size={17} />
           <span>
             {bridge
-              ? "Phone camera capture is in the Android app. Both apps use the same Google Sheet and Drive folder."
-              : "On Android, the app opens the phone camera to scan slips. Files are kept in the same Google Sheet and Drive folder."}
+              ? "Phone camera capture is in the Android app. Both apps store data locally on each device."
+              : "On Android, the app opens the phone camera to scan slips. Files are stored locally on this device."}
           </span>
         </div>
       </section>
@@ -321,11 +209,11 @@ export default function Settings({
           <li><strong>Stamped copy.</strong> Each posted line keeps a PDF copy with a PROCESSED stamp, date, amount and account number.</li>
         </ul>
         <div className="button-row between">
-          <span className="hint">{slips.length} slip{slips.length === 1 ? "" : "s"} stored on this device · {filedCount} filed PDF{filedCount === 1 ? "" : "s"}{google.sheetId && filedCount > 0 ? " · " : ""}{filedCount > 0 && google.folderId ? <a href={driveFileLink(google.folderId)} target="_blank" rel="noopener noreferrer">open Drive folder</a> : null}</span>
+          <span className="hint">{slips.length} slip{slips.length === 1 ? "" : "s"} stored on this device · {filedCount} filed PDF{filedCount === 1 ? "" : "s"}</span>
           <button
             className="btn btn-danger-ghost btn-sm"
             onClick={() => {
-              if (window.confirm("Remove all slips and PDF copies stored on this device? Google Drive and Google Sheets are not changed.")) {
+              if (window.confirm("Remove all slips and PDF copies stored on this device?")) {
                 void onResetData();
               }
             }}

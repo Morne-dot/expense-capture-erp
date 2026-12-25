@@ -60,8 +60,7 @@ small { font-size: 12px; }
 .btn-ghost:hover:not(:disabled) { border-color: var(--teal); color: var(--teal); }
 .btn-danger-ghost { background: transparent; border-color: transparent; color: var(--red); }
 .btn-danger-ghost:hover { background: var(--red-soft); }
-.btn-google { background: #fff; border-color: var(--line-strong); color: var(--ink); box-shadow: 0 2px 6px rgba(15, 46, 42, 0.06); }
-.btn-google:hover:not(:disabled) { border-color: #b9b4a6; box-shadow: 0 4px 12px rgba(15, 46, 42, 0.1); }
+
 .btn-sm { padding: 8px 12px; font-size: 13px; border-radius: 9px; }
 .btn-block { width: 100%; }
 .icon-btn {

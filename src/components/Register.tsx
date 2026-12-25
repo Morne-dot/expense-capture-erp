@@ -1,31 +1,24 @@
 import { useMemo, useState } from "react";
 import {
-  ArrowUpRight,
-  CloudUpload,
   Download,
   FileSpreadsheet,
   FileText,
   FilterX,
   Pencil,
-  RefreshCw,
 } from "lucide-react";
 import type { AppSettings, SlipRecord } from "../lib/types";
 import { formatMoney, monthLabel } from "../lib/parse";
 import { exportRegisterToXlsx } from "../lib/excel";
 import { getFile } from "../lib/idb";
-import { driveFileLink } from "../lib/google";
 
 interface Props {
   slips: SlipRecord[];
   settings: AppSettings;
-  googleConnected: boolean;
-  sheetId?: string;
   onCorrect: (id: string) => void;
-  onSync: () => void;
   onNotify: (message: string, kind?: "info" | "success" | "error" | "warning") => void;
 }
 
-export default function Register({ slips, settings, googleConnected, sheetId, onCorrect, onSync, onNotify }: Props) {
+export default function Register({ slips, settings, onCorrect, onNotify }: Props) {
   const [month, setMonth] = useState("all");
   const [supplier, setSupplier] = useState("all");
   const [account, setAccount] = useState("all");
@@ -77,7 +70,7 @@ export default function Register({ slips, settings, googleConnected, sheetId, on
   async function openPdf(slip: SlipRecord, download = false) {
     try {
       const blob = (await getFile(`filed:${slip.id}`)) ?? (await getFile(`original:${slip.id}`));
-      if (!blob) throw new Error("The PDF copy is not stored on this device. Use the Google Drive link if available.");
+      if (!blob) throw new Error("The PDF copy is not stored on this device.");
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -96,8 +89,6 @@ export default function Register({ slips, settings, googleConnected, sheetId, on
     }
   }
 
-  const sheetUrl = sheetId ? `https://docs.google.com/spreadsheets/d/${sheetId}` : null;
-
   return (
     <div className="page">
       <header className="page-head">
@@ -107,16 +98,6 @@ export default function Register({ slips, settings, googleConnected, sheetId, on
           <p className="muted">Every posted slip. Filter by month, supplier or expense account number. Open or download the stamped PDF for each line.</p>
         </div>
         <div className="head-actions">
-          {googleConnected && (
-            <button className="btn btn-ghost" onClick={onSync} title="Push local lines to Google Sheets and Drive">
-              <RefreshCw size={16} /> Sync Google
-            </button>
-          )}
-          {sheetUrl && (
-            <a className="btn btn-ghost" href={sheetUrl} target="_blank" rel="noopener noreferrer">
-              <CloudUpload size={16} /> Open Google Sheet
-            </a>
-          )}
           <button className="btn btn-primary" onClick={() => void exportXlsx()} disabled={exporting}>
             <Download size={17} /> Export Excel
           </button>
@@ -219,11 +200,6 @@ export default function Register({ slips, settings, googleConnected, sheetId, on
                       <div className="pdf-links">
                         <button className="link-btn" onClick={() => void openPdf(s)}><FileText size={14} /> View</button>
                         <button className="link-btn" onClick={() => void openPdf(s, true)} title="Download filed PDF"><Download size={14} /></button>
-                        {s.driveFileId && (
-                          <a className="link-btn" href={driveFileLink(s.driveFileId)} target="_blank" rel="noopener noreferrer" title="Open in Google Drive">
-                            <ArrowUpRight size={14} />
-                          </a>
-                        )}
                       </div>
                     </td>
                     <td>
@@ -238,9 +214,7 @@ export default function Register({ slips, settings, googleConnected, sheetId, on
       </section>
 
       <p className="foot-note">
-        {googleConnected
-          ? "Google is connected. Posted lines are pushed to the shared Google Sheet and stamped PDFs go to your Google Drive folder."
-          : "Working locally. Connect Google in Settings to share this register and the PDFs across Windows and Android."}
+        Working locally. Data is stored on this device.
       </p>
     </div>
   );

@@ -158,7 +158,7 @@ export function parseSupplier(text: string): string {
     .map((l) => l.replace(/[|*_~`]+/g, " ").replace(/\s+/g, " ").trim())
     .filter(Boolean);
   const scored: { name: string; score: number }[] = [];
-  for (let i = 0; i < Math.min(lines.length, 12); i++) {
+  for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (line.length < 3 || line.length > 60) continue;
     const letters = (line.match(/[A-Za-z]/g) ?? []).length;
@@ -170,9 +170,9 @@ export function parseSupplier(text: string): string {
     const words = line.split(/\s+/).length;
     if (words > 8) continue;
     let score = letters;
-    score += Math.max(0, 10 - i) * 4;
+    score += Math.max(0, 10 - i) * 2;
     if (line === line.toUpperCase()) score += 4;
-    if (/\b(pty|inc|ltd|llc|limited|trading|stores|shop|market|pharmacy|clinic|garage|restaurant|cafe|hotel|services|suppliers|auto|electronics|hardware|fuel|petrol|shell|engen|bp|sasol|pick n pay|woolworths|checkers|spar|dis-?chem)\b/i.test(line)) score += 12;
+    if (/\b(pty|inc|ltd|llc|limited|trading|stores|shop|market|pharmacy|clinic|garage|restaurant|cafe|hotel|services|suppliers|auto|electronics|hardware|fuel|petrol|shell|engen|bp|sasol|pick n pay|woolworths|checkers|spar|dis-?chem)\b/i.test(line)) score += 20;
     scored.push({ name: line, score });
   }
   if (!scored.length) return "Unknown supplier";

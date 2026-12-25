@@ -30,8 +30,6 @@ export interface SlipRecord {
   ocrText?: string;
   error?: string;
   filedFileName?: string;
-  driveFileId?: string;
-  sheetSynced?: boolean;
   watchSourcePath?: string | null;
 }
 
@@ -39,26 +37,13 @@ export interface AppUser {
   email: string;
   name: string;
   picture?: string;
-  mode: "google" | "local";
+  mode: "local";
 }
 
-export interface GoogleState {
-  connected: boolean;
-  accessToken?: string;
-  expiresAt?: number;
-  folderId?: string;
-  sheetId?: string;
-  email?: string;
-  name?: string;
-  picture?: string;
-}
 
 export interface AppSettings {
-  folderName: string;
   currency: string;
   accounts: ExpenseAccount[];
-  googleSheetId?: string;
-  googleFolderId?: string;
   watchDir?: string;
   archiveDir?: string;
 }
