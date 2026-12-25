@@ -2,9 +2,21 @@
 // Zero dependencies. Needs Node 22.5+ (uses the built-in node:sqlite module).
 //
 // Run:  node server/index.mjs
-// Env:  PORT (default 8787), HOST (default 0.0.0.0), DATA_DIR (default ./server/data)
+// Env:  PORT (default 8787)
+//       HOST (default 127.0.0.1 local only; 0.0.0.0 when behind a TLS proxy)
+//       DATA_DIR (default ./server/data)
+//       TLS_CERT, TLS_KEY (PEM file paths for direct HTTPS)
+//       TRUST_PROXY=1 (TLS is ended by a trusted proxy such as Render/Railway)
+//
+// Security rules:
+// - Plain HTTP is only allowed on loopback (this machine). No LAN exposure.
+// - A network bind (non-loopback HOST) needs direct TLS or a trusted TLS proxy.
+// - Every API call except /api/health and /api/handshake needs a handshake.
+//   The handshake swaps ECDH P-256 keys; the session key (HKDF-SHA256) then
+//   encrypts every request and response with AES-256-GCM.
 
 import http from "node:http";
+import https from "node:https";
 import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -13,9 +25,19 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
-const HOST = process.env.HOST || "0.0.0.0";
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
-const MAX_BODY = 80 * 1024 * 1024; // 80 MB (base64 of a large PDF)
+const MAX_BODY = 160 * 1024 * 1024; // 160 MB (encrypted + base64 of a large PDF)
+const SESSION_TTL_MS = 30 * 60 * 1000;
+const HKDF_INFO = "expense-capture-sync-v1";
+
+const behindProxy =
+  process.env.TRUST_PROXY === "1" ||
+  Boolean(process.env.RENDER) ||
+  Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+  Boolean(process.env.FLY_APP_NAME);
+
+const HOST = process.env.HOST || (behindProxy ? "0.0.0.0" : "127.0.0.1");
+const isLoopbackHost = ["127.0.0.1", "::1", "localhost"].includes(HOST);
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = new DatabaseSync(path.join(DATA_DIR, "erp.db"));
@@ -68,7 +90,8 @@ ensureColumn("files", "changed_at", "changed_at TEXT NOT NULL DEFAULT ''");
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Session-Id, X-Encrypted",
+  "Access-Control-Expose-Headers": "X-Encrypted",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -76,14 +99,62 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+// ---------- Encrypted session helpers ----------
+
+// sessionId -> { key: Buffer (32 bytes), expiresAt: epoch ms }
+const sessions = new Map();
+
+function encryptJson(key, value) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const plain = Buffer.from(JSON.stringify(value), "utf8");
+  const enc = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return JSON.stringify({
+    iv: iv.toString("base64"),
+    data: Buffer.concat([enc, tag]).toString("base64"),
+  });
+}
+
+function decryptJson(key, envelope) {
+  try {
+    const iv = Buffer.from(String(envelope?.iv || ""), "base64");
+    const raw = Buffer.from(String(envelope?.data || ""), "base64");
+    if (iv.length !== 12 || raw.length < 16) throw new Error("bad envelope");
+    const tag = raw.subarray(raw.length - 16);
+    const enc = raw.subarray(0, raw.length - 16);
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(enc), decipher.final()]);
+    return JSON.parse(plain.toString("utf8"));
+  } catch {
+    throw new Error("Could not decrypt the request.");
+  }
+}
+
+function getSession(req) {
+  const id = req.headers["x-session-id"];
+  if (typeof id !== "string" || !id) return null;
+  const session = sessions.get(id);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    sessions.delete(id);
+    return null;
+  }
+  return session;
+}
+
 function sendJson(res, status, body) {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
+  const encrypted = Boolean(res.encKey);
+  const payload = encrypted ? encryptJson(res.encKey, body) : JSON.stringify(body);
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(payload),
     "Cache-Control": "no-store",
     ...CORS,
-  });
+  };
+  if (encrypted) headers["X-Encrypted"] = "1";
+  res.writeHead(status, headers);
   res.end(payload);
 }
 
@@ -111,14 +182,51 @@ function readBody(req) {
 }
 
 async function readJson(req) {
-  const raw = await readBody(req);
+  const raw = req._raw !== undefined ? req._raw : await readBody(req);
   if (!raw.length) return {};
+  let parsed;
   try {
-    return JSON.parse(raw.toString("utf8"));
+    parsed = JSON.parse(raw.toString("utf8"));
   } catch {
     throw new Error("Body must be valid JSON.");
   }
+  if (req._encKey) {
+    return decryptJson(req._encKey, parsed);
+  }
+  return parsed;
 }
+
+async function handleHandshake(req, res) {
+  const body = await readJson(req);
+  const clientJwk = body.clientPublicKey;
+  if (!clientJwk || typeof clientJwk !== "object") {
+    return sendJson(res, 400, { ok: false, error: "Client public key is required." });
+  }
+  let clientPublicKey;
+  try {
+    clientPublicKey = crypto.createPublicKey({ key: clientJwk, format: "jwk" });
+  } catch {
+    return sendJson(res, 400, { ok: false, error: "Client public key is not valid." });
+  }
+  const { publicKey: serverPublicKey, privateKey: serverPrivateKey } = crypto.generateKeyPairSync("ec", {
+    namedCurve: "P-256",
+  });
+  const shared = crypto.diffieHellman({ privateKey: serverPrivateKey, publicKey: clientPublicKey });
+  const salt = crypto.randomBytes(16);
+  const key = Buffer.from(crypto.hkdfSync("sha256", shared, salt, HKDF_INFO, 32));
+  const sessionId = crypto.randomBytes(24).toString("hex");
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  sessions.set(sessionId, { key, expiresAt });
+  return sendJson(res, 200, {
+    ok: true,
+    sessionId,
+    salt: salt.toString("base64"),
+    serverPublicKey: serverPublicKey.export({ format: "jwk" }),
+    expiresAt,
+  });
+}
+
+// ---------- Auth helpers ----------
 
 function hashPassword(password, salt) {
   return crypto.scryptSync(password, salt, 64).toString("hex");
@@ -300,17 +408,35 @@ function handleFileDownload(req, res, user, key) {
   const row = db.prepare("SELECT mime, data FROM files WHERE user_id = ? AND key = ?").get(user.id, key);
   if (!row) return sendJson(res, 404, { ok: false, error: "File not found." });
   const buffer = Buffer.from(row.data);
-  res.writeHead(200, {
-    "Content-Type": row.mime || "application/octet-stream",
-    "Content-Length": buffer.length,
-    "Cache-Control": "no-store",
-    ...CORS,
+  return sendJson(res, 200, {
+    ok: true,
+    mime: row.mime || "application/octet-stream",
+    base64: buffer.toString("base64"),
   });
-  res.end(buffer);
 }
 
-const server = http.createServer(async (req, res) => {
+function remoteIsLoopback(req) {
+  const addr = req.socket.remoteAddress || "";
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
+
+function requestIsHttps(req, useTls) {
+  if (useTls) return true;
+  if (remoteIsLoopback(req)) return true;
+  const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  const ssl = String(req.headers["x-forwarded-ssl"] || "").toLowerCase();
+  return proto === "https" || ssl === "on";
+}
+
+let useTls = false;
+
+async function handleRequest(req, res) {
   try {
+    // No unprotected network access: plain HTTP is only allowed on this machine.
+    if (!requestIsHttps(req, useTls)) {
+      sendText(res, 426, "HTTPS required.");
+      return;
+    }
     if (req.method === "OPTIONS") {
       res.writeHead(204, CORS);
       res.end();
@@ -320,8 +446,22 @@ const server = http.createServer(async (req, res) => {
     const pathname = decodeURIComponent(url.pathname);
 
     if (req.method === "GET" && pathname === "/api/health") {
-      return sendJson(res, 200, { ok: true, name: "expense-capture-cloud", version: "1.0.0", time: nowIso() });
+      return sendJson(res, 200, { ok: true, name: "expense-capture-cloud", version: "1.1.0", time: nowIso() });
     }
+    if (req.method === "POST" && pathname === "/api/handshake") return await handleHandshake(req, res);
+
+    if (pathname.startsWith("/api/")) {
+      const session = getSession(req);
+      if (!session) {
+        return sendJson(res, 401, { ok: false, code: "HANDSHAKE_REQUIRED", error: "Handshake required." });
+      }
+      res.encKey = session.key;
+      req._encKey = session.key;
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        req._raw = await readBody(req);
+      }
+    }
+
     if (req.method === "POST" && pathname === "/api/register") return await handleRegister(req, res);
     if (req.method === "POST" && pathname === "/api/login") return await handleLogin(req, res);
 
@@ -343,9 +483,43 @@ const server = http.createServer(async (req, res) => {
     const message = err instanceof Error ? err.message : "Server error.";
     return sendJson(res, 500, { ok: false, error: message });
   }
-});
+}
+
+// ---------- Start: never expose plain HTTP on the network ----------
+
+let server;
+if (process.env.TLS_CERT && process.env.TLS_KEY) {
+  try {
+    const cert = fs.readFileSync(process.env.TLS_CERT);
+    const key = fs.readFileSync(process.env.TLS_KEY);
+    server = https.createServer({ cert, key }, handleRequest);
+    useTls = true;
+  } catch (err) {
+    console.error(`Could not read TLS_CERT / TLS_KEY: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+} else if (isLoopbackHost) {
+  server = http.createServer(handleRequest);
+} else if (behindProxy) {
+  server = http.createServer(handleRequest);
+} else {
+  console.error(
+    `Refusing to listen on ${HOST} without encryption.\n` +
+      "Use HOST=127.0.0.1 for local only, or set TLS_CERT and TLS_KEY for HTTPS,\n" +
+      "or set TRUST_PROXY=1 when a trusted HTTPS proxy is in front of this server.",
+  );
+  process.exit(1);
+}
 
 server.listen(PORT, HOST, () => {
-  console.log(`Expense Capture cloud sync server on http://${HOST}:${PORT}`);
+  const scheme = useTls ? "https" : "http";
+  console.log(`Expense Capture cloud sync server on ${scheme}://${HOST}:${PORT}`);
   console.log(`Data folder: ${DATA_DIR}`);
+  console.log(
+    useTls
+      ? "TLS: direct HTTPS"
+      : isLoopbackHost
+        ? "TLS: local loopback only (no network exposure)"
+        : "TLS: ended by trusted proxy (X-Forwarded-Proto https required)",
+  );
 });
