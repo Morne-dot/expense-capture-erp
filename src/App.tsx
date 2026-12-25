@@ -324,6 +324,16 @@ export default function App() {
       const processedOn = todayIso();
       try {
         const original = (await getFile(`original:${id}`)) ?? (await getFile(`filed:${id}`));
+        const basePatch: Omit<Partial<SlipRecord>, "updatedAt"> = {
+          status: "posted",
+          supplier,
+          supplierKey: supplierKey(supplier),
+          date: values.date,
+          amountCents: values.amountCents,
+          accountNumber: account.number,
+          accountName: account.name,
+          processedOn,
+        };
         if (original) {
           const fileName = filedFileName({ date: values.date, supplier, reference: id });
           const stamped = await createStampedPdf(original, slip.contentType, {
@@ -336,20 +346,7 @@ export default function App() {
             processedOn,
           });
           await putFile(`filed:${id}`, stamped);
-          updateSlip(id, {
-            status: "posted",
-            supplier,
-            supplierKey: supplierKey(supplier),
-            date: values.date,
-            amountCents: values.amountCents,
-            accountNumber: account.number,
-            accountName: account.name,
-            processedOn,
-            postedAt: new Date().toISOString(),
-            postedBy: userRef.current?.email ?? "local",
-            filedFileName: fileName,
-            error: undefined,
-          });
+          updateSlip(id, { ...basePatch, filedFileName: fileName, postedAt: new Date().toISOString(), postedBy: userRef.current?.email ?? "local" });
           const bridge = window.erpDesktop;
           if (bridge) {
             try {
@@ -363,19 +360,7 @@ export default function App() {
           }
           notify("Slip stamped and posted to the register.", "success");
         } else {
-          updateSlip(id, {
-            status: "posted",
-            supplier,
-            supplierKey: supplierKey(supplier),
-            date: values.date,
-            amountCents: values.amountCents,
-            accountNumber: account.number,
-            accountName: account.name,
-            processedOn,
-            postedAt: new Date().toISOString(),
-            postedBy: userRef.current?.email ?? "local",
-            error: undefined,
-          });
+          updateSlip(id, { ...basePatch, postedAt: new Date().toISOString(), postedBy: userRef.current?.email ?? "local" });
           notify("Slip posted to the register.", "success");
         }
         setActiveReviewId(null);

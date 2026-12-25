@@ -136,45 +136,36 @@ function moneyCandidates(line: string): number[] {
 
 /** Find the total amount in cents. Falls back to the largest amount-like value.
  *  Prefers amounts on or just after a line containing "total" (or "total (incl)"). */
+const STRICT_TOTAL_RE = /\b(grand\s*total|total\s*(due|amount|incl|inc|payable)|amount\s*due|balance\s*due)\b/i;
+
 export function parseAmountCents(text: string): number | null {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const strongHits: number[] = [];
   const allHits: number[] = [];
+  const totalHits: number[] = [];   // generic "total" lines
+  const strictHits: number[] = [];  // "grand total" / "total (incl)" / "amount due"
 
-  // Priority 1: lines containing "total" (excluding subtotal/vat/tax)
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const vals = moneyCandidates(line);
     if (vals.length) allHits.push(...vals);
-    if (/\btotal\b/i.test(line) && !/\b(sub\s*total|subtotal|vat|tax)\b/i.test(line)) {
-      if (vals.length) {
-        strongHits.push(vals[vals.length - 1]);
-      } else if (i + 1 < lines.length) {
-        const nextVals = moneyCandidates(lines[i + 1]);
-        if (nextVals.length) strongHits.push(nextVals[nextVals.length - 1]);
-      }
-    }
+    if (!/\btotal\b/i.test(line) || /\b(sub\s*total|subtotal|vat|tax)\b/i.test(line)) continue;
+    const pick = vals.length
+      ? vals[vals.length - 1]
+      : i + 1 < lines.length
+        ? moneyCandidates(lines[i + 1]).slice(-1)[0]
+        : undefined;
+    if (pick === undefined) continue;
+    (STRICT_TOTAL_RE.test(line) ? strictHits : totalHits).push(pick);
   }
 
-  // Priority 2: "grand total" or "total (incl)" or "amount due"
-  const priority2: number[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/\b(grand\s*total|total\s*(due|amount|incl|inc|payable)|amount\s*due|balance\s*due)\b/i.test(line)) {
-      const vals = moneyCandidates(line);
-      if (vals.length) priority2.push(vals[vals.length - 1]);
-      else if (i + 1 < lines.length) {
-        const nextVals = moneyCandidates(lines[i + 1]);
-        if (nextVals.length) priority2.push(nextVals[nextVals.length - 1]);
-      }
-    }
-  }
-  if (priority2.length) return priority2[priority2.length - 1];
-  if (strongHits.length) return strongHits[strongHits.length - 1];
-
+  const chosen = strictHits.length ? strictHits : totalHits;
+  if (chosen.length) return chosen[chosen.length - 1];
   if (!allHits.length) return null;
   return Math.max(...allHits);
 }
+
+const SUPPLIER_KEYWORDS = /\b(pty|inc|ltd|llc|limited|trading|stores|shop|market|pharmacy|clinic|garage|restaurant|cafe|hotel|services|suppliers|auto|electronics|hardware|fuel|petrol|shell|engen|bp|sasol|pick n pay|woolworths|spar|dis-?chem|checkers)\b/i;
+const keywordRe = SUPPLIER_KEYWORDS;
 
 const SUPPLIER_STOP = /(tax invoice|invoice|receipt|thank you|welcome|www\.|https?:|\.com|\.co\.|\.net|@|tel[: ]|phone|fax|vat (no|reg|nr)|reg(istration)? (no|nr)|till|slip|order|time|cashier|server|table|customer|client|subtotal|amount|balance|cash|change|card|paid|bank|account|vat|tax|street|road|avenue|ave|drive|lane|blvd|suite|floor|building|centre|center|mall|city|province|state|country)/i;
 
@@ -208,8 +199,7 @@ export function parseSupplier(text: string): string {
     let score = letters;
     score += Math.max(0, 10 - i) * 2;
     if (line === line.toUpperCase()) score += 4;
-    if (/\b(pty|inc|ltd|llc|limited|trading|stores|shop|market|pharmacy|clinic|garage|restaurant|cafe|hotel|services|suppliers|auto|electronics|hardware|fuel|petrol|shell|engen|bp|sasol|pick n pay|woolworths|spar|dis-?chem)\b/i.test(line)) score += 20;
-    if (/checkers/i.test(line)) score += 20;
+    if (keywordRe.test(line)) score += 20;
     scored.push({ name: line, score });
   }
   if (!scored.length) return "Unknown supplier";

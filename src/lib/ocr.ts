@@ -213,7 +213,7 @@ export async function ocrDocument(
   try {
     const texts: string[] = [];
     for (const page of pages) {
-      // Try multiple page segmentation modes and pick the one with the most text.
+      // Try several page segmentation modes and keep the one with the most text.
       const modes = [PSM.AUTO, PSM.SINGLE_BLOCK, PSM.SINGLE_COLUMN, PSM.SPARSE_TEXT];
       let bestText = "";
       for (const mode of modes) {
@@ -227,13 +227,6 @@ export async function ocrDocument(
           // ignore and try next mode
         }
       }
-      if (!bestText.trim()) {
-        // Fallback to auto mode
-        await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO });
-        const fallback = await worker.recognize(page);
-        bestText = fallback.data.text;
-      }
-
       texts.push(bestText);
     }
     return texts.join("\n");
