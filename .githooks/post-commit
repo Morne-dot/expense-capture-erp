@@ -1,0 +1,8 @@
+#!/bin/sh
+# After each commit: pull with rebase, then push.
+# Enable hooks with: npm run git:setup
+if [ "$ERP_GIT_AUTO" = "1" ]; then
+  exit 0
+fi
+node "$(git rev-parse --show-toplevel)/scripts/git-auto.mjs" post-commit || true
+exit 0

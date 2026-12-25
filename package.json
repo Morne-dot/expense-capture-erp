@@ -12,7 +12,10 @@
     "android:sync": "npm run build && cap sync android",
     "desktop:start": "npm --prefix desktop start",
     "desktop:dist": "npm run build && npm --prefix desktop run dist",
-    "icons": "node scripts/make-icons.mjs"
+    "icons": "node scripts/make-icons.mjs",
+    "git:auto": "node scripts/git-auto.mjs",
+    "git:setup": "node scripts/git-auto.mjs setup",
+    "prepare": "node scripts/git-auto.mjs setup"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.3",
