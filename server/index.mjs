@@ -41,6 +41,7 @@ db.exec(`
     json       TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted    INTEGER NOT NULL DEFAULT 0,
+    changed_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (user_id, id)
   );
   CREATE TABLE IF NOT EXISTS files (
@@ -49,9 +50,20 @@ db.exec(`
     mime       TEXT NOT NULL,
     data       BLOB NOT NULL,
     updated_at TEXT NOT NULL,
+    changed_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (user_id, key)
   );
 `);
+
+// Upgrade older databases that do not have the delta-sync cursor column yet.
+function ensureColumn(table, column, ddl) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!columns.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
+}
+ensureColumn("slips", "changed_at", "changed_at TEXT NOT NULL DEFAULT ''");
+ensureColumn("files", "changed_at", "changed_at TEXT NOT NULL DEFAULT ''");
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -194,61 +206,74 @@ function isoTs(value) {
   return /^\d{4}-\d{2}-\d{2}T/.test(text) ? text : nowIso();
 }
 
-function handleSync(req, res, user) {
-  const body = readJson;
-  return body(req).then((data) => {
-    const slips = Array.isArray(data.slips) ? data.slips : [];
-    const tombstones = Array.isArray(data.tombstones) ? data.tombstones : [];
-    const deletedFileKeys = Array.isArray(data.deletedFileKeys) ? data.deletedFileKeys : [];
+async function handleSync(req, res, user) {
+  const data = await readJson(req);
+  const stamp = nowIso();
+  const since = typeof data.since === "string" && data.since ? data.since : null;
+  const slips = Array.isArray(data.slips) ? data.slips : [];
+  const tombstones = Array.isArray(data.tombstones) ? data.tombstones : [];
+  const deletedFileKeys = Array.isArray(data.deletedFileKeys) ? data.deletedFileKeys : [];
 
-    const getSlip = db.prepare("SELECT updated_at, deleted FROM slips WHERE user_id = ? AND id = ?");
-    const upsertSlip = db.prepare(`
-      INSERT INTO slips (user_id, id, json, updated_at, deleted) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(user_id, id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at, deleted = excluded.deleted
-    `);
+  const getSlip = db.prepare("SELECT updated_at, deleted FROM slips WHERE user_id = ? AND id = ?");
+  const upsertSlip = db.prepare(`
+    INSERT INTO slips (user_id, id, json, updated_at, deleted, changed_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at, deleted = excluded.deleted, changed_at = excluded.changed_at
+  `);
 
-    for (const slip of slips) {
-      if (!slip || typeof slip.id !== "string") continue;
-      const ts = isoTs(slip.updatedAt);
-      const existing = getSlip.get(user.id, slip.id);
-      if (!existing || ts > existing.updated_at) {
-        upsertSlip.run(user.id, slip.id, JSON.stringify({ ...slip, updatedAt: ts }), ts, 0);
-      }
+  for (const slip of slips) {
+    if (!slip || typeof slip.id !== "string") continue;
+    const ts = isoTs(slip.updatedAt);
+    const existing = getSlip.get(user.id, slip.id);
+    if (!existing || ts > existing.updated_at) {
+      upsertSlip.run(user.id, slip.id, JSON.stringify({ ...slip, updatedAt: ts }), ts, 0, stamp);
     }
-    for (const tomb of tombstones) {
-      if (!tomb || typeof tomb.id !== "string") continue;
-      const ts = isoTs(tomb.updatedAt);
-      const existing = getSlip.get(user.id, tomb.id);
-      if (!existing || ts > existing.updated_at) {
-        upsertSlip.run(user.id, tomb.id, "{}", ts, 1);
-      }
+  }
+  for (const tomb of tombstones) {
+    if (!tomb || typeof tomb.id !== "string") continue;
+    const ts = isoTs(tomb.updatedAt);
+    const existing = getSlip.get(user.id, tomb.id);
+    if (!existing || ts > existing.updated_at) {
+      upsertSlip.run(user.id, tomb.id, "{}", ts, 1, stamp);
     }
+  }
 
-    const delFile = db.prepare("DELETE FROM files WHERE user_id = ? AND key = ?");
-    for (const key of deletedFileKeys) {
-      if (typeof key === "string") delFile.run(user.id, key);
+  const delFile = db.prepare("DELETE FROM files WHERE user_id = ? AND key = ?");
+  for (const key of deletedFileKeys) {
+    if (typeof key === "string") delFile.run(user.id, key);
+  }
+
+  // Only send records changed after the client's cursor (differential sync).
+  const activeRows = since
+    ? db.prepare("SELECT json FROM slips WHERE user_id = ? AND deleted = 0 AND changed_at > ? ORDER BY changed_at DESC").all(user.id, since)
+    : db.prepare("SELECT json FROM slips WHERE user_id = ? AND deleted = 0 ORDER BY changed_at DESC").all(user.id);
+  const activeSlips = [];
+  for (const row of activeRows) {
+    try {
+      activeSlips.push(JSON.parse(row.json));
+    } catch {
+      // skip corrupt row
     }
+  }
+  const tombRows = since
+    ? db.prepare("SELECT id, updated_at FROM slips WHERE user_id = ? AND deleted = 1 AND changed_at > ?").all(user.id, since)
+    : db.prepare("SELECT id, updated_at FROM slips WHERE user_id = ? AND deleted = 1").all(user.id);
+  const tombstonesOut = tombRows.map((r) => ({ id: r.id, updatedAt: r.updated_at }));
+  const fileRows = since
+    ? db.prepare("SELECT key, mime FROM files WHERE user_id = ? AND changed_at > ?").all(user.id, since)
+    : db.prepare("SELECT key, mime FROM files WHERE user_id = ?").all(user.id);
 
-    const activeRows = db.prepare("SELECT json FROM slips WHERE user_id = ? AND deleted = 0 ORDER BY updated_at DESC").all(user.id);
-    const activeSlips = [];
-    for (const row of activeRows) {
-      try {
-        activeSlips.push(JSON.parse(row.json));
-      } catch {
-        // skip corrupt row
-      }
-    }
-    const tombRows = db.prepare("SELECT id, updated_at FROM slips WHERE user_id = ? AND deleted = 1").all(user.id);
-    const tombstonesOut = tombRows.map((r) => ({ id: r.id, updatedAt: r.updated_at }));
-    const files = db.prepare("SELECT key, mime FROM files WHERE user_id = ?").all(user.id);
+  // Files the client has locally that the server does not have yet.
+  const owned = new Set(db.prepare("SELECT key FROM files WHERE user_id = ?").all(user.id).map((r) => r.key));
+  const incomingKeys = Array.isArray(data.fileKeys) ? data.fileKeys.filter((k) => typeof k === "string") : [];
+  const missingFiles = incomingKeys.filter((k) => !owned.has(k));
 
-    return sendJson(res, 200, {
-      ok: true,
-      serverTime: nowIso(),
-      slips: activeSlips,
-      tombstones: tombstonesOut,
-      files,
-    });
+  return sendJson(res, 200, {
+    ok: true,
+    serverTime: stamp,
+    slips: activeSlips,
+    tombstones: tombstonesOut,
+    files: fileRows,
+    missingFiles,
   });
 }
 
@@ -263,10 +288,11 @@ async function handleFileUpload(req, res, user) {
     return sendJson(res, 400, { ok: false, error: "File data is not valid base64." });
   }
   const mime = typeof body.mime === "string" && body.mime ? body.mime : "application/octet-stream";
+  const stamp = nowIso();
   db.prepare(`
-    INSERT INTO files (user_id, key, mime, data, updated_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(user_id, key) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at
-  `).run(user.id, key, mime, data, nowIso());
+    INSERT INTO files (user_id, key, mime, data, updated_at, changed_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, key) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at, changed_at = excluded.changed_at
+  `).run(user.id, key, mime, data, stamp, stamp);
   return sendJson(res, 200, { ok: true, key, size: data.length });
 }
 

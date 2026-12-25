@@ -25,11 +25,20 @@ import Toasts, { type Toast } from "./components/Toasts";
 
 type Tab = "inbox" | "register" | "settings";
 
+interface CloudStatus {
+  lastSyncAt: string | null;
+  lastPushAt: string | null;
+  error: string | null;
+}
+
+const DEFAULT_CLOUD_STATUS: CloudStatus = { lastSyncAt: null, lastPushAt: null, error: null };
+
 const LS = {
   slips: "erp.slips.v1",
   settings: "erp.settings.v1",
   user: "erp.user.v1",
   tombstones: "erp.tombstones.v1",
+  cloudStatus: "erp.cloudStatus.v1",
 };
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -66,11 +75,18 @@ export default function App() {
     };
   });
   const [slips, setSlipsState] = useState<SlipRecord[]>(() =>
-    loadJson<SlipRecord[]>(LS.slips, []).map((s) =>
-      s.status === "processing" ? { ...s, status: "needs_review", error: s.error ?? "Processing was stopped. Review and confirm the details." } : s,
-    ),
+    loadJson<SlipRecord[]>(LS.slips, []).map((s) => {
+      const base: SlipRecord = { ...s, updatedAt: s.updatedAt ?? s.postedAt ?? s.uploadedAt };
+      return s.status === "processing"
+        ? { ...base, status: "needs_review", error: s.error ?? "Processing was stopped. Review and confirm the details." }
+        : base;
+    }),
   );
   const [tombstones, setTombstonesState] = useState<Tombstone[]>(() => loadJson<Tombstone[]>(LS.tombstones, []));
+  const [cloudStatus, setCloudStatus] = useState<CloudStatus>(() => ({
+    ...DEFAULT_CLOUD_STATUS,
+    ...loadJson<Partial<CloudStatus>>(LS.cloudStatus, {}),
+  }));
   const [tab, setTab] = useState<Tab>("inbox");
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [activeReviewId, setActiveReviewId] = useState<string | null>(null);
@@ -81,6 +97,7 @@ export default function App() {
   const settingsRef = useRef(settings);
   const userRef = useRef(user);
   const tombstonesRef = useRef(tombstones);
+  const cloudStatusRef = useRef(cloudStatus);
   const syncingRef = useRef(false);
 
   useEffect(() => {
@@ -98,6 +115,10 @@ export default function App() {
     tombstonesRef.current = tombstones;
     storageSet(LS.tombstones, JSON.stringify(tombstones));
   }, [tombstones]);
+  useEffect(() => {
+    cloudStatusRef.current = cloudStatus;
+    storageSet(LS.cloudStatus, JSON.stringify(cloudStatus));
+  }, [cloudStatus]);
 
   const setTombstones = useCallback((updater: (prev: Tombstone[]) => Tombstone[]) => {
     const next = updater(tombstonesRef.current);
@@ -375,15 +396,21 @@ export default function App() {
 
   const handleResetData = useCallback(async () => {
     const all = slipsRef.current;
-    const now = new Date().toISOString();
     for (const s of all) {
       await deleteFile(`original:${s.id}`).catch(() => undefined);
       await deleteFile(`filed:${s.id}`).catch(() => undefined);
     }
-    setTombstones((prev) => mergeTombstones(prev, all.map((s) => ({ id: s.id, updatedAt: now }))));
+    // Clear this device only. Do not create tombstones, so other devices keep their slips.
+    // Reset the sync cursor so the next sync loads the cloud copies back.
     setSlips(() => []);
-    notify("Local slips removed.", "info");
-  }, [notify, setSlips, setTombstones]);
+    setCloudStatus(DEFAULT_CLOUD_STATUS);
+    notify(
+      settingsRef.current.cloud?.token
+        ? "Local slips cleared. Cloud slips stay and will load again on the next sync."
+        : "Local slips removed.",
+      "info",
+    );
+  }, [notify, setSlips]);
 
   const runCloudSync = useCallback(
     async (announce = false) => {
@@ -393,6 +420,7 @@ export default function App() {
       syncingRef.current = true;
       try {
         const localSlips = slipsRef.current;
+        const status = cloudStatusRef.current;
         const outcome = await syncNow(
           cloud,
           { slips: localSlips, tombstones: tombstonesRef.current, fileKeys: allFileKeys(localSlips) },
@@ -401,14 +429,18 @@ export default function App() {
             putFile: (key, blob) => putFile(key, blob),
             deleteFile: (key) => deleteFile(key),
           },
+          { lastSyncAt: status.lastSyncAt, lastPushAt: status.lastPushAt },
         );
         setTombstones(() => outcome.tombstones);
         setSlips(() => outcome.slips);
+        setCloudStatus({ lastSyncAt: outcome.serverTime, lastPushAt: outcome.pushStartedAt, error: null });
         if (announce) {
           notify(`Cloud sync done. ${outcome.uploaded} file(s) up, ${outcome.downloaded} down.`, "success");
         }
       } catch (err) {
-        if (announce) notify(err instanceof Error ? err.message : "Cloud sync failed.", "error");
+        const message = err instanceof Error ? err.message : "Cloud sync failed.";
+        setCloudStatus((prev) => ({ ...prev, error: message }));
+        if (announce) notify(message, "error");
       } finally {
         syncingRef.current = false;
       }
@@ -425,6 +457,10 @@ export default function App() {
   }, [settings.cloud?.url, settings.cloud?.token, runCloudSync]);
 
   const handleCloudChange = useCallback((cloud: CloudConfig | undefined) => {
+    const prev = settingsRef.current.cloud;
+    if (!cloud || !prev || cloud.url !== prev.url || cloud.email !== prev.email) {
+      setCloudStatus(DEFAULT_CLOUD_STATUS);
+    }
     setSettings((prev) => ({ ...prev, cloud }));
   }, []);
 
@@ -477,7 +513,7 @@ export default function App() {
         </nav>
         <div className="sidebar-foot">
           <div className="cloud-pill">
-            <span>Local only</span>
+            <span>{settings.cloud?.token ? "Cloud linked" : "Local only"}</span>
           </div>
           <div className="user-card">
             <span className="avatar">{(user.name || user.email).slice(0, 1).toUpperCase()}</span>
@@ -546,6 +582,7 @@ export default function App() {
             onNotify={notify}
             onCloudChange={handleCloudChange}
             onCloudSyncNow={() => void runCloudSync(true)}
+            cloudStatus={cloudStatus}
           />
         )}
       </main>

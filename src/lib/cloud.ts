@@ -22,6 +22,13 @@ export interface SyncOutcome {
   tombstones: Tombstone[];
   uploaded: number;
   downloaded: number;
+  serverTime: string;
+  pushStartedAt: string;
+}
+
+export interface SyncOptions {
+  lastSyncAt: string | null;
+  lastPushAt: string | null;
 }
 
 interface SyncResponse {
@@ -31,6 +38,7 @@ interface SyncResponse {
   slips: SlipRecord[];
   tombstones: Tombstone[];
   files: { key: string; mime: string }[];
+  missingFiles: string[];
 }
 
 function baseUrl(raw: string): string {
@@ -101,19 +109,28 @@ export async function syncNow(
   cloud: CloudConfig,
   local: { slips: SlipRecord[]; tombstones: Tombstone[]; fileKeys: string[] },
   io: SyncIO,
+  options: SyncOptions = { lastSyncAt: null, lastPushAt: null },
 ): Promise<SyncOutcome> {
   const base = baseUrl(cloud.url);
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${cloud.token}` };
+  const pushStartedAt = new Date().toISOString();
 
-  const mergedTombstones = mergeTombstones(local.tombstones, []);
-  const deletedFileKeys = mergedTombstones.flatMap((t) => [`original:${t.id}`, `filed:${t.id}`]);
+  // Differential push: only records changed since the last successful push.
+  const changedSlips = options.lastPushAt
+    ? local.slips.filter((s) => (s.updatedAt || "") > options.lastPushAt!)
+    : local.slips;
+  const changedTombstones = options.lastPushAt
+    ? local.tombstones.filter((t) => t.updatedAt > options.lastPushAt!)
+    : local.tombstones;
+  const deletedFileKeys = changedTombstones.flatMap((t) => [`original:${t.id}`, `filed:${t.id}`]);
 
   const res = await fetch(`${base}/api/sync`, {
     method: "POST",
     headers,
     body: JSON.stringify({
-      slips: local.slips,
-      tombstones: local.tombstones,
+      since: options.lastSyncAt,
+      slips: changedSlips,
+      tombstones: changedTombstones,
       fileKeys: local.fileKeys,
       deletedFileKeys,
     }),
@@ -126,8 +143,8 @@ export async function syncNow(
   const tombMap = new Map(tombstones.map((t) => [t.id, t.updatedAt]));
 
   const slipMap = new Map<string, SlipRecord>();
-  for (const s of data.slips || []) slipMap.set(s.id, s);
-  for (const s of local.slips) {
+  for (const s of local.slips) slipMap.set(s.id, s);
+  for (const s of data.slips || []) {
     const prev = slipMap.get(s.id);
     if (!prev || (s.updatedAt || "") > (prev.updatedAt || "")) slipMap.set(s.id, s);
   }
@@ -146,14 +163,11 @@ export async function syncNow(
     }
   }
 
-  const serverFiles = Array.isArray(data.files) ? data.files : [];
-  const serverKeys = new Set(serverFiles.map((f) => f.key));
-  const localKeys = new Set(local.fileKeys);
   let uploaded = 0;
   let downloaded = 0;
 
-  for (const key of local.fileKeys) {
-    if (serverKeys.has(key)) continue;
+  // Upload only the files the server says it is missing.
+  for (const key of data.missingFiles || []) {
     const blob = await io.getFile(key);
     if (!blob) continue;
     const body = JSON.stringify({
@@ -166,8 +180,10 @@ export async function syncNow(
     uploaded++;
   }
 
-  for (const f of serverFiles) {
-    if (localKeys.has(f.key)) continue;
+  // Download only files that changed on the server and are not on this device.
+  for (const f of data.files || []) {
+    const existing = await io.getFile(f.key).catch(() => null);
+    if (existing) continue;
     const dl = await fetch(`${base}/api/files/${encodeURIComponent(f.key)}`, {
       headers: { Authorization: `Bearer ${cloud.token}` },
     });
@@ -177,5 +193,12 @@ export async function syncNow(
     downloaded++;
   }
 
-  return { slips: mergedSlips, tombstones, uploaded, downloaded };
+  return {
+    slips: mergedSlips,
+    tombstones,
+    uploaded,
+    downloaded,
+    serverTime: data.serverTime,
+    pushStartedAt,
+  };
 }

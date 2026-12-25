@@ -65,10 +65,26 @@ random 256-bit strings.
 - Deletes are kept as tombstones so a delete on one device removes the
   slip on the other device.
 
+## Differential sync
+
+Each device stores a sync cursor (server time) and a last-push time.
+
+- Push: only slips and tombstones changed since the last push are sent.
+- Pull: the server returns only records and files changed after the
+  device's cursor (`since`).
+- File upload: the device sends only the keys the server reports as
+  missing (`missingFiles`).
+- File download: the device downloads only changed files it does not
+  already hold locally.
+
+The server keeps a `changed_at` column (server clock) on slips and files
+for this. Older databases get the column added on start.
+
 ## Limits of this version
 
 - Last write wins on a slip (newest `updatedAt`).
-- The app syncs the whole slip list each poll. This is fine for hundreds
-  of slips; for very large registers a delta sync should be added.
+- "Clear local slips" clears only the device. It creates no tombstones, so
+  other devices keep their slips. The device reloads its slips from the
+  cloud on the next sync.
 - The server is not a payment/licensing server. That is described in
   `docs/SAAS_AND_LICENSING_PLAN.md`.

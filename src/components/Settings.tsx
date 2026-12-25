@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  AlertTriangle,
   Cloud,
   FolderOpen,
   HardDrive,
@@ -20,6 +21,7 @@ interface Props {
   onNotify: (message: string, kind?: "info" | "success" | "error" | "warning") => void;
   onCloudChange: (cloud: CloudConfig | undefined) => void;
   onCloudSyncNow: () => void;
+  cloudStatus: { lastSyncAt: string | null; error: string | null };
 }
 
 const CURRENCIES = ["ZAR", "USD", "EUR", "GBP", "KES", "NGN", "GHS", "AUD", "CAD", "INR"];
@@ -32,6 +34,7 @@ export default function Settings({
   onNotify,
   onCloudChange,
   onCloudSyncNow,
+  cloudStatus,
 }: Props) {
   const [newNumber, setNewNumber] = useState("");
   const [newName, setNewName] = useState("");
@@ -237,6 +240,18 @@ export default function Settings({
                 Disconnect
               </button>
             </div>
+            <div className="folder-row">
+              <div>
+                <span>Last sync</span>
+                <strong>{cloudStatus.lastSyncAt ? new Date(cloudStatus.lastSyncAt).toLocaleString() : "Not synced yet"}</strong>
+              </div>
+            </div>
+            {cloudStatus.error ? (
+              <div className="banner banner-warn">
+                <AlertTriangle size={16} />
+                <span>Sync error: {cloudStatus.error}</span>
+              </div>
+            ) : null}
             <p className="hint">Use the same server, email and password in the Android app to link the phone and this PC.</p>
           </>
         ) : (
@@ -326,7 +341,7 @@ export default function Settings({
           <button
             className="btn btn-danger-ghost btn-sm"
             onClick={() => {
-              if (window.confirm("Remove all slips and PDF copies stored on this device?")) {
+              if (window.confirm("Remove all slips and PDF copies stored on this device only? Other devices and the cloud are not changed.")) {
                 void onResetData();
               }
             }}
@@ -334,6 +349,11 @@ export default function Settings({
             <Trash2 size={15} /> Clear local slips
           </button>
         </div>
+        <p className="hint">
+          {cloudConnected
+            ? "Cloud link is on. Clear local slips removes only this device. Cloud slips stay and load again on the next sync."
+            : "Clear local slips removes the slips and PDF copies stored on this device."}
+        </p>
       </section>
     </div>
   );
