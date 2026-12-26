@@ -53,7 +53,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Expense Capture ERP",
-          }
+      "shortcutName": "Expense Capture ERP"
+    }
   }
 }
