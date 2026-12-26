@@ -5,7 +5,6 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.expensecapture.erp"
-        archivesBaseName "Expense-Capture-ERP"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 10100
@@ -18,7 +17,11 @@ android {
         }
     }
     buildTypes {
+        debug {
+            archivesName = "Expense-Capture-ERP"
+        }
         release {
+            archivesName = "Expense-Capture-ERP"
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
