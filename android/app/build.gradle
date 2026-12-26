@@ -17,11 +17,7 @@ android {
         }
     }
     buildTypes {
-        debug {
-            archivesName = "Expense-Capture-ERP"
-        }
         release {
-            archivesName = "Expense-Capture-ERP"
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
