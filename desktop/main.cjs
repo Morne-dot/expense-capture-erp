@@ -96,6 +96,8 @@ function startWatcher() {
     ignoreInitial: true,
     depth: 0,
     persistent: true,
+    usePolling: true,
+    interval: 1000,
     awaitWriteFinish: { stabilityThreshold: 1400, pollInterval: 200 },
   });
   watcher.on("add", (filePath) => sendWatchedFile(filePath));
@@ -338,9 +340,9 @@ app.whenReady().then(async () => {
     if (!sourcePath) return;
     pendingPaths.delete(sourcePath);
     try {
-      const watchRoot = path.resolve(settings.watchDir);
-      const resolved = path.resolve(sourcePath);
-      if (resolved.startsWith(watchRoot + path.sep) && resolved !== watchRoot) {
+      const resolved = path.resolve(String(sourcePath));
+      const stat = await fs.promises.stat(resolved).catch(() => null);
+      if (stat && stat.isFile()) {
         await fs.promises.rm(resolved, { force: true });
       }
     } catch {

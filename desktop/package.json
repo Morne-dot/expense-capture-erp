@@ -53,7 +53,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Expense Capture ERP"
+      "shortcutName": "Expense Capture ERP",
+      "copyright": "Copyright (c) 2026 Morné Rossouw / Omni-Tech"
     }
   }
 }

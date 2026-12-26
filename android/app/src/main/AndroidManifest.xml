@@ -7,6 +7,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:copyright="Copyright (c) 2026 Morné Rossouw / Omni-Tech"
         android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme">
 

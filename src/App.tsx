@@ -172,6 +172,17 @@ export default function App() {
         } else if (parsed.amountCents === 0) {
           errorMsg = "Total not found in the text. Check the amount.";
         }
+        // Duplicate check against posted slips.
+        if (!errorMsg && parsed.amountCents > 0) {
+          const dup = slipsRef.current.find(
+            (s) =>
+              s.status === "posted" &&
+              s.supplierKey === parsed.supplierKey &&
+              s.date === parsed.date &&
+              s.amountCents === parsed.amountCents,
+          );
+          if (dup) errorMsg = "Possible duplicate of a posted slip (same supplier, date and total).";
+        }
         updateSlip(id, {
           status: "needs_review",
           supplier,
@@ -216,6 +227,14 @@ export default function App() {
         const duplicate = slipsRef.current.some((s) => s.fileHash === hash);
         if (duplicate) {
           duplicates++;
+          // Clean up the inbox folder for watched files that are duplicates.
+          if (sourcePath && window.erpDesktop) {
+            try {
+              await window.erpDesktop.ackProcessed(sourcePath);
+            } catch {
+              // ignore
+            }
+          }
           continue;
         }
         const id = newId();
@@ -254,7 +273,8 @@ export default function App() {
         notify(`${queued} file${queued === 1 ? "" : "s"} added to the OCR queue.`);
         setTab("inbox");
       }
-      if (duplicates && !queued) {
+      if (duplicates) {
+        notify(`${duplicates} file${duplicates === 1 ? "" : "s"} skipped: already captured.`);
         setTab("inbox");
       }
     },
@@ -293,7 +313,9 @@ export default function App() {
     if (!bridge) return;
     const offWatch = bridge.onWatchedFile((payload) => {
       const file = base64ToFile(payload.base64, payload.fileName);
-      void processFiles([file], "desktop", payload.sourcePath);
+      void processFiles([file], "desktop", payload.sourcePath).catch((err) => {
+        notify(err instanceof Error ? err.message : "Could not process the scanned file.", "error");
+      });
     });
     const offOpen = bridge.onOpenFile((payload) => {
       const file = base64ToFile(payload.base64, payload.fileName);

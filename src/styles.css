@@ -277,6 +277,7 @@ small { font-size: 12px; }
 /* Fields and forms */
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field > span { font-size: 12px; font-weight: 600; color: var(--ink-soft); }
+.field > span .auto-pick-hint { color: var(--red); font-style: italic; font-weight: 700; margin-left: 8px; }
 .field input, .field select {
   width: 100%; border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; background: #fff;
   font-size: 14px; outline: none; transition: border-color 0.15s, box-shadow 0.15s; min-height: 40px;

@@ -158,10 +158,11 @@ async function prepareImage(blob: Blob): Promise<Blob> {
   ctx.drawImage(img, 0, 0);
   ctx.restore();
 
-  // Enhance: grayscale + contrast boost + binarization
+  // Enhance: grayscale + contrast boost only. Let Tesseract do its own adaptive
+  // binarization so large bold text (e.g. a store name) is not merged into solid
+  // blocks by a single global threshold.
   const imageData = ctx.getImageData(0, 0, outW, outH);
   const data = imageData.data;
-  // First pass: convert to grayscale and boost contrast
   for (let i = 0; i < data.length; i += 4) {
     const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
     let v = (gray - 128) * 1.6 + 128;
@@ -169,23 +170,6 @@ async function prepareImage(blob: Blob): Promise<Blob> {
     data[i] = v;
     data[i + 1] = v;
     data[i + 2] = v;
-  }
-  // Second pass: binarize with Otsu-like threshold
-  // Calculate mean luminance
-  let sum = 0, count = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    sum += data[i];
-    count++;
-  }
-  const mean = count > 0 ? sum / (count * 4) : 128;
-  const threshold = mean;
-  for (let i = 0; i < data.length; i += 4) {
-    const gray = data[i];
-    // Binarize: above threshold -> white (255), below -> black (0)
-    const b = gray > threshold ? 255 : 0;
-    data[i] = b;
-    data[i + 1] = b;
-    data[i + 2] = b;
   }
   ctx.putImageData(imageData, 0, 0);
 
@@ -221,12 +205,19 @@ export async function ocrDocument(
       // Try several page segmentation modes and keep the one with the most text.
       const modes = [PSM.AUTO, PSM.SINGLE_BLOCK, PSM.SINGLE_COLUMN, PSM.SPARSE_TEXT];
       let bestText = "";
+      let bestScore = -1;
       for (const mode of modes) {
         try {
           await worker.setParameters({ tessedit_pageseg_mode: mode });
           const result = await worker.recognize(page);
-          if (result.data.text.trim().length > bestText.trim().length) {
-            bestText = result.data.text;
+          const t = result.data.text || "";
+          // Prefer text that captures supplier/total keywords, then the longest text.
+          let score = t.trim().length;
+          if (/total/i.test(t)) score += 500;
+          if (/checkers|shell|woolworths|spar|pick n pay|engen|bp|sasol|pharmacy|market|stores|shop/i.test(t)) score += 1000;
+          if (score > bestScore) {
+            bestScore = score;
+            bestText = t;
           }
         } catch {
           // ignore and try next mode

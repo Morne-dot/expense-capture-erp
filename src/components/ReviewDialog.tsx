@@ -185,16 +185,18 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
               <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0.00" />
             </label>
             <label className="field span-2">
-              <span>Expense account</span>
+              <span>
+                Expense account
+                {autoSuggestedAccount && accountNumber === autoSuggestedAccount && (
+                  <em className="auto-pick-hint">*Auto Selected Response - Please Check*</em>
+                )}
+              </span>
               <select value={accountNumber || autoSuggestedAccount || ""} onChange={(e) => setAccountNumber(e.target.value)}>
                 <option value="">— Select an expense account —</option>
                 {accounts.filter((a) => a.active || a.number === accountNumber || a.number === autoSuggestedAccount).map((a) => (
                   <option key={a.number} value={a.number}>{a.number} · {a.name}</option>
                 ))}
               </select>
-              {autoSuggestedAccount && (
-                <p className="muted">{accounts.find((a) => a.number === autoSuggestedAccount)?.name ?? ""} auto-suggested from OCR (contains 'shell')</p>
-              )}
             </label>
           </div>
 

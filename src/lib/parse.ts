@@ -150,7 +150,8 @@ export function parseAmountCents(text: string): number | null {
   const strictHits: number[] = [];  // "grand total" / "total (incl)" / "amount due"
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    // Drop bracketed reference tokens like [12] so they are not read as money.
+    const line = lines[i].replace(/\[[^\]]*\]/g, " ");
     const vals = moneyCandidates(line);
     if (vals.length) allHits.push(...vals);
     if (!/\btotal\b/i.test(line) || /\b(sub\s*total|subtotal|vat|tax)\b/i.test(line)) continue;
@@ -185,9 +186,9 @@ export function learnAccountFromText(rawText: string): string | null {
 
 /** Pick the most likely supplier name, preferring early lines with letters. */
 export function parseSupplier(text: string): string {
-  const lines = text
+      const lines = text
     .split(/\r?\n/)
-    .map((l) => l.replace(/[|*_~`]+/g, " ").replace(/\s+/g, " ").trim())
+    .map((l) => l.replace(/[|*_~`]+/g, " ").replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim())
     .filter(Boolean);
   const scored: { name: string; score: number }[] = [];
   for (let i = 0; i < lines.length; i++) {
