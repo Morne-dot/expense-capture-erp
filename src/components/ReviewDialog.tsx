@@ -45,8 +45,19 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
         const acc = accounts.find((a) => a.number === predicted);
         if (acc) return acc.number;
       }
+      // Fallback: try to match account by number or description parts in OCR text.
+      const lower = record.ocrText.toLowerCase();
+      for (const acc of accounts) {
+        // Check if the account number appears in the OCR text.
+        if (acc.number && lower.includes(acc.number.toLowerCase())) return acc.number;
+        // Check if a significant part of the account name appears in the OCR text.
+        const nameParts = acc.name.toLowerCase().split(/[^a-z0-9]+/).filter((p) => p.length >= 4);
+        for (const part of nameParts) {
+          if (lower.includes(part)) return acc.number;
+        }
+      }
       // Fallback to shell keyword check.
-      const learned = learnAccountFromText(record.ocrText);
+      const learned = learnAccountFromText(record.ocrText, accounts);
       if (learned) {
         const acc = accounts.find((a) => a.number === learned);
         if (acc) return acc.number;

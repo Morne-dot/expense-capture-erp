@@ -37,7 +37,7 @@ export default function VoiceEntry({ accounts, currency, onSubmit, onClose, onNo
 
   useEffect(() => {
     if (!transcript.trim()) return;
-    const cmd = parseVoiceCommand(transcript);
+    const cmd = parseVoiceCommand(transcript, accounts);
     // Only auto-fill fields that are currently empty to avoid clobbering edits.
     if (!supplier && cmd.supplier) setSupplier(cmd.supplier);
     if (!date && cmd.date) setDate(cmd.date);
@@ -88,7 +88,7 @@ export default function VoiceEntry({ accounts, currency, onSubmit, onClose, onNo
     });
   }
 
-  const cmd = transcript.trim() ? parseVoiceCommand(transcript) : null;
+  const cmd = transcript.trim() ? parseVoiceCommand(transcript, accounts) : null;
 
   return (
     <div className="modal-overlay" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>

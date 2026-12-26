@@ -191,12 +191,22 @@ const keywordRe = SUPPLIER_KEYWORDS;
 
 const SUPPLIER_STOP = /(tax invoice|invoice|receipt|thank you|welcome|www\.|https?:|\.com|\.co\.|\.net|@|tel[: ]|phone|fax|vat (no|reg|nr)|reg(istration)? (no|nr)|till|slip|order|time|cashier|server|table|customer|client|subtotal|amount|balance|cash|change|card|paid|bank|account|vat|tax|street|road|avenue|ave|drive|lane|blvd|suite|floor|building|centre|center|mall|city|province|state|country)/i;
 
-/** Learn from processed slips: if OCR text contains "shell" → motor vehicle petrol account */
-export function learnAccountFromText(rawText: string): string | null {
+/** Learn from processed slips: try to match an account by number or description parts found in the OCR text. */
+export function learnAccountFromText(rawText: string, accounts?: { number: string; name: string }[]): string | null {
   const lower = rawText.toLowerCase();
-  if (/shell/.test(lower)) {
-    return "acc-6100"; // Motor Vehicle - Fuel
+  if (accounts && accounts.length) {
+    for (const acc of accounts) {
+      if (acc.number && lower.includes(acc.number.toLowerCase())) return acc.number;
+      const nameParts = acc.name.toLowerCase().split(/[^a-z0-9]+/).filter((p) => p.length >= 4);
+      for (const part of nameParts) {
+        if (lower.includes(part)) return acc.number;
+      }
+    }
   }
+  // Fallback keyword hints
+  if (/shell|fuel|petrol|gas/.test(lower)) return "acc-6100"; // Motor Vehicle - Fuel
+  if (/office|stationery|printing/.test(lower)) return "acc-6200"; // Office Supplies
+  if (/travel|hotel|accommodation/.test(lower)) return "acc-6010"; // Travel - Accommodation
   return null;
 }
 

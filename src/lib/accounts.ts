@@ -29,9 +29,34 @@ export const STANDARD_ACCOUNTS: ExpenseAccount[] = [
 ];
 
 export function findAccount(accounts: ExpenseAccount[], number: string): ExpenseAccount | undefined {
-  return accounts.find((a) => a.number === number);
+  // First try exact number match
+  const exact = accounts.find((a) => a.number === number);
+  if (exact) return exact;
+  // Fall back to partial name/description match (case-insensitive)
+  const lower = number.toLowerCase();
+  return accounts.find((a) => a.name.toLowerCase().includes(lower) || a.number.toLowerCase().includes(lower));
 }
 
 export function formatAccount(a: Pick<ExpenseAccount, "number" | "name">): string {
   return `${a.number} - ${a.name}`;
+}
+
+/** Find accounts whose number or description (name) contains the query (case-insensitive). */
+export function searchAccounts(accounts: ExpenseAccount[], query: string): ExpenseAccount[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return accounts.filter((a) => a.active);
+  return accounts.filter(
+    (a) => a.active && (a.number.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)),
+  );
+}
+
+/** Find one account by number or by a part of its description/name (case-insensitive). */
+export function findAccountByQuery(accounts: ExpenseAccount[], query: string): ExpenseAccount | undefined {
+  const q = query.trim().toLowerCase();
+  if (!q) return undefined;
+  // Exact number match first
+  const exact = accounts.find((a) => a.number.toLowerCase() === q);
+  if (exact) return exact;
+  // Then partial number or description match
+  return accounts.find((a) => a.number.toLowerCase().includes(q) || a.name.toLowerCase().includes(q));
 }

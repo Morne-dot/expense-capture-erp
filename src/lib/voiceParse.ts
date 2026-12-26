@@ -4,6 +4,8 @@
  */
 
 import { todayIso, tryParseDate, parseMoneyToken } from "./parse";
+import { findAccountByQuery } from "./accounts";
+import type { ExpenseAccount } from "./types";
 
 export interface VoiceCommand {
   action: "add" | "unknown";
@@ -85,21 +87,37 @@ function findTransactionNumber(t: string): string {
   return "";
 }
 
-function findAccountNumber(t: string): string {
-  // "allocated to 5000 account" / "account 5000" / "to account 5000" / "account number 5000"
+function findAccountNumber(t: string, accounts: ExpenseAccount[] = []): string {
+  // First try explicit numeric account number in the sentence.
   let m = t.match(/allocated\s+to\s+([0-9]{3,6})/i);
   if (m) return m[1];
   m = t.match(/account\s*(?:number|no|nr)?\s*[:#]?\s*([0-9]{3,6})/i);
   if (m) return m[1];
   m = t.match(/to\s+([0-9]{3,6})\s*account/i);
   if (m) return m[1];
-  // "to 5000" near account
   m = t.match(/\bto\s+([0-9]{3,6})\b/i);
   if (m) return m[1];
+
+  // Otherwise match by a part of the account description/name.
+  // e.g. "allocated to fuel account" -> Motor Vehicle - Fuel (6100)
+  const descMatch = t.match(/(?:allocated\s+to|account)\s+([a-z][a-z0-9&' -]*?)(?=\s+(?:account|for|on|date|today|amount|transaction|txn|trans)\b|$)/i);
+  if (descMatch && accounts.length) {
+    const acc = findAccountByQuery(accounts, descMatch[1].trim());
+    if (acc) return acc.number;
+  }
+  // Try matching any word in the sentence against account descriptions.
+  if (accounts.length) {
+    const words = t.toLowerCase().split(/\s+/);
+    for (const w of words) {
+      if (w.length < 3) continue;
+      const acc = findAccountByQuery(accounts, w);
+      if (acc) return acc.number;
+    }
+  }
   return "";
 }
 
-export function parseVoiceCommand(transcript: string): VoiceCommand {
+export function parseVoiceCommand(transcript: string, accounts: ExpenseAccount[] = []): VoiceCommand {
   const t = clean(transcript);
   const low = t.toLowerCase();
   const action: VoiceCommand["action"] =
@@ -109,7 +127,7 @@ export function parseVoiceCommand(transcript: string): VoiceCommand {
   const date = findDate(t);
   const amountCents = findAmount(t);
   const transactionNumber = findTransactionNumber(t);
-  const accountNumber = findAccountNumber(t);
+  const accountNumber = findAccountNumber(t, accounts);
 
   const missing: string[] = [];
   if (!supplier) missing.push("supplier");
