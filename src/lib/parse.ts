@@ -233,8 +233,7 @@ export function parseSupplier(text: string): string {
   return best;
 }
 
-const TXN_LABEL_RE = /\b(?:txn|transaction|trans)(?:\s*(?:no|nr|number|#|\.|:))*\b/i;
-const DOC_LABEL_RE = /\b(?:receipt|invoice|doc(?:ument)?|slip)\s*(?:no|nr|number|#|\.|:)\b/i;
+
 
 /** Pull a transaction-number-like token from text. Skips dates, times and money. */
 function txnTokenFrom(s: string, minDigits = 2): string | null {
@@ -264,21 +263,33 @@ export function parseTransactionNumber(text: string): string | null {
     .split(/\r?\n/)
     .map((l) => l.replace(/[|]/g, " ").replace(/\s+/g, " ").trim())
     .filter(Boolean);
+
+  // A line counts as a transaction-number label when it names one of these
+  // concepts AND either carries a digit or a number marker (no, #, :).
+  const isLabel = (line: string) =>
+    /\b(txn|transaction|trans|receipt|invoice|slip|doc(?:ument)?|ref(?:erence)?)\b/i.test(line) &&
+    (/\d/.test(line) || /\b(no|nr|number|#|:)\b/i.test(line));
+
+  // 1. Labelled occurrence: value on the same line or the line below.
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const re = TXN_LABEL_RE.test(line) ? TXN_LABEL_RE : DOC_LABEL_RE.test(line) ? DOC_LABEL_RE : null;
-    if (!re) continue;
-    const m = line.match(re);
-    if (!m) continue;
-    // Look after the label on the same line first.
-    const after = line.slice((m.index ?? 0) + m[0].length);
-    const same = txnTokenFrom(after);
-    if (same) return same;
-    // Then look on the line below the label.
-    if (i + 1 < lines.length && lines[i + 1].length <= 30) {
-      const next = txnTokenFrom(lines[i + 1], 3);
-      if (next) return next;
+    if (!isLabel(line)) continue;
+    // Prefer a token that appears after the label word.
+    const labelMatch = line.match(/\b(txn|transaction|trans|receipt|invoice|slip|doc(?:ument)?|ref(?:erence)?)\b/i);
+    const after = labelMatch ? line.slice(labelMatch.index! + labelMatch[0].length) : line;
+    const sameTok = txnTokenFrom(after, 2);
+    if (sameTok) return sameTok;
+    if (i + 1 < lines.length && lines[i + 1].length <= 40) {
+      const nextTok = txnTokenFrom(lines[i + 1], 2);
+      if (nextTok) return nextTok;
     }
+  }
+
+  // 2. Fallback: a short code-like token on one of the last few lines.
+  const tail = lines.slice(-6);
+  for (let i = tail.length - 1; i >= 0; i--) {
+    const tok = txnTokenFrom(tail[i], 3);
+    if (tok) return tok;
   }
   return null;
 }
