@@ -27,9 +27,10 @@ interface Props {
   onSubmit: (values: Values) => void;
   onLater: () => void;
   onDiscard?: () => void;
+  onAttachFile?: (id: string, file: File) => Promise<void>;
 }
 
-export default function ReviewDialog({ mode, record, postedSlips, accounts, currency, onSubmit, onLater, onDiscard }: Props) {
+export default function ReviewDialog({ mode, record, postedSlips, accounts, currency, onSubmit, onLater, onDiscard, onAttachFile }: Props) {
   const [supplier, setSupplier] = useState(record.supplier || "");
   const [date, setDate] = useState(record.date);
   const [amount, setAmount] = useState((record.amountCents / 100).toFixed(2));
@@ -64,6 +65,9 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
   const [error, setError] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewKind, setPreviewKind] = useState<"image" | "pdf" | "none">("none");
+  const [attaching, setAttaching] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   const previewKey = mode === "correct" ? `filed:${record.id}` : `original:${record.id}`;
@@ -84,7 +88,7 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [previewKey, record.id]);
+  }, [previewKey, record.id, refreshKey]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -117,6 +121,19 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
 
   const selectedAccount = accounts.find((a) => a.number === accountNumber);
   const isCorrect = mode === "correct";
+
+  async function handleAttachChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !onAttachFile) return;
+    setAttaching(true);
+    try {
+      await onAttachFile(record.id, file);
+      setRefreshKey((k) => k + 1);
+    } finally {
+      setAttaching(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -157,8 +174,22 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
           {previewKind === "image" && previewUrl && <img src={previewUrl} alt="Expense slip" />}
           {previewKind === "pdf" && previewUrl && <iframe src={previewUrl} title="Expense slip PDF" />}
           {previewKind === "none" && (
-            <div className="preview-empty"><FileText size={30} /><span>Preview is not available</span></div>
+            <div className="preview-empty">
+              <FileText size={30} />
+              <span>Preview is not available</span>
+              {onAttachFile && (
+                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6, alignItems: "center" }}>
+                  <span className="muted" style={{ textAlign: "center", fontSize: 13 }}>
+                    Attach a photo of the slip for filing.
+                  </span>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => fileInputRef.current?.click()} disabled={attaching}>
+                    {attaching ? "Attaching…" : "Attach photo"}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
+          <input ref={fileInputRef} type="file" accept="image/*,application/pdf" className="hidden-input" onChange={(e) => void handleAttachChange(e)} />
           <div className="preview-caption">
             {record.fileName}
             <span>{record.source} · {new Date(record.uploadedAt).toLocaleString()}</span>

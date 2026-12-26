@@ -13,6 +13,7 @@ import {
   FolderOpen,
   FolderSearch,
   LoaderCircle,
+  Mic,
   ScanLine,
   Trash2,
   UploadCloud,
@@ -33,6 +34,7 @@ interface Props {
   onFiles: (files: File[]) => void;
   onCameraFiles: (files: File[]) => void;
   onManual: () => void;
+  onVoice: () => void;
   onReview: (id: string) => void;
   onDiscard: (id: string) => void;
   onNotify: (message: string, kind?: "info" | "success" | "error" | "warning") => void;
@@ -66,6 +68,7 @@ export default function Inbox({
   onFiles,
   onCameraFiles,
   onManual,
+  onVoice,
   onReview,
   onDiscard,
   onNotify,
@@ -141,6 +144,7 @@ export default function Inbox({
             <FolderOpen size={17} /> Add folder
           </button>
           <button className="btn btn-ghost" onClick={() => onManual()}>Manual entry</button>
+          <button className="btn btn-ghost" onClick={() => onVoice()}><Mic size={17} /> Voice entry</button>
         </div>
       </header>
 

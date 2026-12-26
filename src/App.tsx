@@ -27,6 +27,7 @@ import Inbox from "./components/Inbox";
 import Register from "./components/Register";
 import Settings from "./components/Settings";
 import ReviewDialog from "./components/ReviewDialog";
+import VoiceEntry from "./components/VoiceEntry";
 import Toasts, { type Toast } from "./components/Toasts";
 
 type Tab = "inbox" | "register" | "settings";
@@ -96,6 +97,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("inbox");
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [activeReviewId, setActiveReviewId] = useState<string | null>(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [correctingId, setCorrectingId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -303,7 +305,9 @@ export default function App() {
   // Handle Android hardware back button to close review/correct dialogs.
   useEffect(() => {
     const handler = () => {
-      if (activeReviewId) {
+      if (voiceOpen) {
+        setVoiceOpen(false);
+      } else if (activeReviewId) {
         setDismissed((prev) => new Set(prev).add(activeReviewId));
         setActiveReviewId(null);
       } else if (correctingId) {
@@ -312,7 +316,7 @@ export default function App() {
     };
     document.addEventListener("backbutton", handler);
     return () => document.removeEventListener("backbutton", handler);
-  }, [activeReviewId, correctingId]);
+  }, [activeReviewId, correctingId, voiceOpen]);
 
   const firstPending = useMemo(
     () => slips.find((s) => s.status === "needs_review" && !dismissed.has(s.id)),
@@ -471,33 +475,53 @@ export default function App() {
     [activeReviewId, correctingId, notify, setSlips],
   );
 
-  const handleManual = useCallback(() => {
-    const id = newId();
-    const now = new Date().toISOString();
-    const email = userRef.current?.email ?? "local";
-    const record: SlipRecord = {
-      id,
-      fileName: "Manual entry",
-      contentType: "image/jpeg",
-      fileHash: `manual-${id}`,
-      supplier: "",
-      supplierKey: "",
-      date: todayIso(),
-      amountCents: 0,
-      transactionNumber: "",
-      accountNumber: "",
-      accountName: "",
-      status: "needs_review",
-      uploadedBy: email,
-      uploadedAt: now,
-      source: window.erpDesktop ? "desktop" : isNativeMobile() ? "android" : "web",
-      watchSourcePath: null,
-      updatedAt: now,
-    };
-    setSlips((prev) => [record, ...prev]);
-    setTab("inbox");
-    setActiveReviewId(id);
-  }, [setSlips]);
+  const handleManual = useCallback(
+    (values?: { supplier?: string; date?: string; amountCents?: number; transactionNumber?: string; accountNumber?: string }) => {
+      const id = newId();
+      const now = new Date().toISOString();
+      const email = userRef.current?.email ?? "local";
+      const supplier = (values?.supplier ?? "").trim();
+      const accountNumber = values?.accountNumber ?? "";
+      const account = findAccount(settingsRef.current.accounts, accountNumber);
+      const record: SlipRecord = {
+        id,
+        fileName: "Manual entry",
+        contentType: "image/jpeg",
+        fileHash: `manual-${id}`,
+        supplier: supplier || "",
+        supplierKey: supplier ? supplierKey(supplier) : "",
+        date: values?.date ?? todayIso(),
+        amountCents: values?.amountCents ?? 0,
+        transactionNumber: values?.transactionNumber ?? "",
+        accountNumber: account ? account.number : "",
+        accountName: account ? account.name : "",
+        status: "needs_review",
+        uploadedBy: email,
+        uploadedAt: now,
+        source: window.erpDesktop ? "desktop" : isNativeMobile() ? "android" : "web",
+        watchSourcePath: null,
+        updatedAt: now,
+      };
+      setSlips((prev) => [record, ...prev]);
+      setTab("inbox");
+      setActiveReviewId(id);
+      notify("Manual entry created. Attach a photo of the slip for filing.", "info");
+    },
+    [notify, setSlips],
+  );
+
+  const handleAttachFile = useCallback(
+    async (id: string, file: File) => {
+      try {
+        await putFile(`original:${id}`, file);
+        updateSlip(id, { fileName: file.name, contentType: file.type || "image/jpeg" });
+        notify("Photo attached for filing.", "success");
+      } catch {
+        notify("Could not attach the photo.", "error");
+      }
+    },
+    [notify, updateSlip],
+  );
 
   const handleSignOut = useCallback(() => {
     storageRemove(LS.user);
@@ -672,6 +696,7 @@ export default function App() {
             onFiles={(files) => processFiles(files, window.erpDesktop ? "desktop" : isNativeMobile() ? "android" : "web")}
             onCameraFiles={(files) => processFiles(files, isNativeMobile() ? "android" : "web")}
             onManual={() => void handleManual()}
+            onVoice={() => setVoiceOpen(true)}
             onReview={(id) => setActiveReviewId(id)}
             onDiscard={handleDiscard}
             onNotify={notify}
@@ -715,6 +740,20 @@ export default function App() {
             setActiveReviewId(null);
           }}
           onDiscard={() => void handleDiscard(activeReview.id)}
+          onAttachFile={handleAttachFile}
+        />
+      )}
+
+      {voiceOpen && (
+        <VoiceEntry
+          accounts={settings.accounts}
+          currency={settings.currency}
+          onClose={() => setVoiceOpen(false)}
+          onNotify={notify}
+          onSubmit={(values) => {
+            setVoiceOpen(false);
+            handleManual(values);
+          }}
         />
       )}
 
@@ -728,6 +767,7 @@ export default function App() {
           currency={settings.currency}
           onSubmit={(values) => handleCorrect(correcting.id, values)}
           onLater={() => setCorrectingId(null)}
+          onAttachFile={handleAttachFile}
         />
       )}
 
