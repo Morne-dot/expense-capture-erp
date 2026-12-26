@@ -173,15 +173,20 @@ export default function App() {
           errorMsg = "Total not found in the text. Check the amount.";
         }
         // Duplicate check against posted slips.
-        if (!errorMsg && parsed.amountCents > 0) {
+        if (!errorMsg) {
           const dup = slipsRef.current.find(
             (s) =>
               s.status === "posted" &&
-              s.supplierKey === parsed.supplierKey &&
-              s.date === parsed.date &&
-              s.amountCents === parsed.amountCents,
+              ((parsed.amountCents > 0 &&
+                s.supplierKey === parsed.supplierKey &&
+                s.date === parsed.date &&
+                s.amountCents === parsed.amountCents) ||
+                (parsed.transactionNumber &&
+                  s.transactionNumber &&
+                  s.transactionNumber === parsed.transactionNumber &&
+                  s.supplierKey === parsed.supplierKey)),
           );
-          if (dup) errorMsg = "Possible duplicate of a posted slip (same supplier, date and total).";
+          if (dup) errorMsg = "Possible duplicate of a posted slip (same supplier, date, total or transaction number).";
         }
         updateSlip(id, {
           status: "needs_review",
@@ -189,6 +194,7 @@ export default function App() {
           supplierKey: supplierKey(supplier),
           date: parsed.date,
           amountCents: parsed.amountCents,
+          transactionNumber: parsed.transactionNumber,
           ocrText: text.slice(0, 8000),
           error: errorMsg,
         });
@@ -339,7 +345,7 @@ export default function App() {
   const correcting = correctingId ? slips.find((s) => s.id === correctingId) ?? null : null;
 
   const handlePost = useCallback(
-    async (id: string, values: { supplier: string; date: string; amountCents: number; accountNumber: string }) => {
+    async (id: string, values: { supplier: string; date: string; amountCents: number; accountNumber: string; transactionNumber?: string }) => {
       const slip = slipsRef.current.find((s) => s.id === id);
       if (!slip) return;
       const account = findAccount(settingsRef.current.accounts, values.accountNumber);
@@ -357,6 +363,7 @@ export default function App() {
           supplierKey: supplierKey(supplier),
           date: values.date,
           amountCents: values.amountCents,
+          transactionNumber: (values.transactionNumber ?? "").trim(),
           accountNumber: account.number,
           accountName: account.name,
           processedOn,
@@ -370,6 +377,7 @@ export default function App() {
             accountNumber: account.number,
             currency: settingsRef.current.currency,
             reference: id,
+            transactionNumber: values.transactionNumber?.trim() || slip.transactionNumber,
             processedOn,
           });
           await putFile(`filed:${id}`, stamped);
@@ -400,7 +408,7 @@ export default function App() {
   );
 
   const handleCorrect = useCallback(
-    (id: string, values: { supplier: string; date: string; amountCents: number; accountNumber: string }) => {
+    (id: string, values: { supplier: string; date: string; amountCents: number; accountNumber: string; transactionNumber?: string }) => {
       const account = findAccount(settingsRef.current.accounts, values.accountNumber);
       if (!account) {
         notify("Select an expense account.", "error");
@@ -412,6 +420,7 @@ export default function App() {
         supplierKey: supplierKey(supplier),
         date: values.date,
         amountCents: values.amountCents,
+        transactionNumber: values.transactionNumber?.trim() || "",
         accountNumber: account.number,
         accountName: account.name,
       });
@@ -451,6 +460,7 @@ export default function App() {
       supplierKey: "",
       date: todayIso(),
       amountCents: 0,
+      transactionNumber: "",
       accountNumber: "",
       accountName: "",
       status: "needs_review",

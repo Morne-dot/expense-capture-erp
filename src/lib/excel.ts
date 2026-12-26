@@ -10,10 +10,10 @@ import { formatMoney } from "./parse";
 
 const HEADER = [
   "Date", "Month", "Supplier", "Account Number", "Account Name", "Amount", "Amount (Cents)",
-  "Currency", "Source", "Filed PDF", "File Hash", "Processed On", "Posted At", "Posted By",
+  "Currency", "Source", "Transaction Number", "Filed PDF", "File Hash", "Processed On", "Posted At", "Posted By",
 ];
 
-const WIDTHS = [12, 9, 24, 10, 28, 14, 12, 9, 10, 40, 20, 13, 22, 24].map((width) => ({ width }));
+const WIDTHS = [12, 9, 24, 10, 28, 14, 12, 9, 10, 18, 40, 20, 13, 22, 24].map((width) => ({ width }));
 
 export interface ExcelExportResult {
   fileName: string;
@@ -37,6 +37,7 @@ export function registerRows(slips: SlipRecord[], currency: string, accounts: { 
       { value: s.amountCents / 100, type: Number },
       { value: currency, type: String },
       { value: s.source, type: String },
+      { value: s.transactionNumber ?? "", type: String },
       { value: s.filedFileName ?? "", type: String },
       { value: s.fileHash, type: String },
       { value: s.processedOn ?? "", type: String },

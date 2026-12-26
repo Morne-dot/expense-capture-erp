@@ -15,6 +15,7 @@ interface Values {
   date: string;
   amountCents: number;
   accountNumber: string;
+  transactionNumber: string;
 }
 
 interface Props {
@@ -32,7 +33,8 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
   const [supplier, setSupplier] = useState(record.supplier || "");
   const [date, setDate] = useState(record.date);
   const [amount, setAmount] = useState((record.amountCents / 100).toFixed(2));
-    const [accountNumber, setAccountNumber] = useState(record.accountNumber || "");
+  const [transactionNumber, setTransactionNumber] = useState(record.transactionNumber || "");
+  const [accountNumber, setAccountNumber] = useState(record.accountNumber || "");
 
   const autoSuggestedAccount = useMemo(() => {
     if (record.ocrText) {
@@ -100,15 +102,18 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
 
   const duplicates = useMemo(() => {
     const key = supplierKey(supplier);
-    if (!key || key === "unknown supplier" || !date || !Number.isFinite(amountCents) || amountCents <= 0) return [];
+    if (!key || key === "unknown supplier" || !date) return [];
+    const txn = transactionNumber.trim();
+    const hasAmount = Number.isFinite(amountCents) && amountCents > 0;
+    if (!hasAmount && !txn) return [];
     return postedSlips.filter(
       (s) =>
         s.id !== record.id &&
         s.supplierKey === key &&
-        s.date === date &&
-        s.amountCents === amountCents,
+        ((hasAmount && s.date === date && s.amountCents === amountCents) ||
+          (txn && s.transactionNumber === txn)),
     );
-  }, [amountCents, date, postedSlips, record.id, supplier]);
+  }, [amountCents, date, postedSlips, record.id, supplier, transactionNumber]);
 
   const selectedAccount = accounts.find((a) => a.number === accountNumber);
   const isCorrect = mode === "correct";
@@ -140,7 +145,7 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
       learnAccount(supplier.trim(), record.ocrText, selectedAccount.number);
     }
     setError(null);
-    onSubmit({ supplier: supplier.trim(), date, amountCents, accountNumber: selectedAccount.number });
+    onSubmit({ supplier: supplier.trim(), date, amountCents, accountNumber: selectedAccount.number, transactionNumber: transactionNumber.trim() });
   }
 
   return (
@@ -185,6 +190,10 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
               <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0.00" />
             </label>
             <label className="field span-2">
+              <span>Transaction number</span>
+              <input value={transactionNumber} onChange={(e) => setTransactionNumber(e.target.value)} placeholder="TXN number from the slip" />
+            </label>
+            <label className="field span-2">
               <span>
                 Expense account
                 {autoSuggestedAccount && accountNumber === autoSuggestedAccount && (
@@ -204,7 +213,7 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
             <div className="dup-box">
               <div className="dup-head"><AlertTriangle size={16} /><strong>Possible duplicate</strong></div>
               <p>
-                {duplicates.length === 1 ? "A posted line already uses" : `${duplicates.length} posted lines already use`} the same supplier, date and amount:
+                {duplicates.length === 1 ? "A posted line already uses" : `${duplicates.length} posted lines already use`} the same supplier and date and amount, or the same transaction number:
               </p>
               <ul>
                 {duplicates.map((d) => (

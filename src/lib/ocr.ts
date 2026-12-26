@@ -215,6 +215,7 @@ export async function ocrDocument(
           let score = t.trim().length;
           if (/total/i.test(t)) score += 500;
           if (/checkers|shell|woolworths|spar|pick n pay|engen|bp|sasol|pharmacy|market|stores|shop/i.test(t)) score += 1000;
+          if (/\btxn\b|transaction/i.test(t)) score += 300;
           if (score > bestScore) {
             bestScore = score;
             bestText = t;

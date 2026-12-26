@@ -23,6 +23,7 @@ export interface SlipRecord {
   supplierKey: string;
   date: string;
   amountCents: number;
+  transactionNumber?: string;
   accountNumber: string;
   accountName: string;
   status: SlipStatus;

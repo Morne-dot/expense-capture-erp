@@ -211,6 +211,7 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
                   <th>Supplier</th>
                   <th>Expense account</th>
                   <th className="num">Amount</th>
+                  <th>TXN</th>
                   <th>Source</th>
                   <th>Filed PDF</th>
                   <th aria-label="Actions" />
@@ -232,6 +233,7 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
                       <small className="sub">{settings.accounts.find((a) => a.number === s.accountNumber)?.name ?? s.accountName}</small>
                     </td>
                     <td className="num"><strong>{formatMoney(s.amountCents, settings.currency)}</strong></td>
+                    <td><small className="sub">{s.transactionNumber || "—"}</small></td>
                     <td><span className={`tag tag-${s.source}`}>{s.source}</span></td>
                     <td>
                       <div className="pdf-links">

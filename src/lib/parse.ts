@@ -7,6 +7,7 @@ export interface ParsedSlip {
   supplier: string;
   date: string;
   amountCents: number;
+  transactionNumber: string;
 }
 
 const MONTHS: Record<string, number> = {
@@ -149,17 +150,32 @@ export function parseAmountCents(text: string): number | null {
   const totalHits: number[] = [];   // generic "total" lines
   const strictHits: number[] = [];  // "grand total" / "total (incl)" / "amount due"
 
+  function moneyPick(line: string, fallbackLine?: string): number | undefined {
+    const matches = [...line.matchAll(MONEY_RE)];
+    const parsed = matches
+      .map((m) => ({ raw: m[0], cents: parseMoneyToken(m[1]) }))
+      .filter((p) => p.cents !== null && p.cents! > 0 && p.cents! < 100_000_000) as { raw: string; cents: number }[];
+    // Prefer tokens that look like money (have a decimal point or a currency symbol)
+    // over plain integers such as an item count printed on the same row.
+    const moneyish = parsed.filter((p) => /[.,]\d{1,2}\b/.test(p.raw) || /[R$€£]/.test(p.raw));
+    const pool = moneyish.length ? moneyish : parsed;
+    if (pool.length) return pool[pool.length - 1].cents;
+    if (fallbackLine) {
+      const fb = moneyCandidates(fallbackLine);
+      if (fb.length) return fb[fb.length - 1];
+    }
+    return undefined;
+  }
+
   for (let i = 0; i < lines.length; i++) {
     // Drop bracketed reference tokens like [12] so they are not read as money.
     const line = lines[i].replace(/\[[^\]]*\]/g, " ");
     const vals = moneyCandidates(line);
     if (vals.length) allHits.push(...vals);
     if (!/\btotal\b/i.test(line) || /\b(sub\s*total|subtotal|vat|tax)\b/i.test(line)) continue;
-    const pick = vals.length
-      ? vals[vals.length - 1]
-      : i + 1 < lines.length
-        ? moneyCandidates(lines[i + 1]).slice(-1)[0]
-        : undefined;
+    // A row like "Total items 12" is an item count, not the money total.
+    if (/\btotal\s*(items?|qty|quantity|units?|pcs|pieces?|articles?)\b/i.test(line)) continue;
+    const pick = moneyPick(line, i + 1 < lines.length ? lines[i + 1] : undefined);
     if (pick === undefined) continue;
     (STRICT_TOTAL_RE.test(line) ? strictHits : totalHits).push(pick);
   }
@@ -217,9 +233,60 @@ export function parseSupplier(text: string): string {
   return best;
 }
 
+const TXN_LABEL_RE = /\b(?:txn|transaction|trans)(?:\s*(?:no|nr|number|#|\.|:))*\b/i;
+const DOC_LABEL_RE = /\b(?:receipt|invoice|doc(?:ument)?|slip)\s*(?:no|nr|number|#|\.|:)\b/i;
+
+/** Pull a transaction-number-like token from text. Skips dates, times and money. */
+function txnTokenFrom(s: string, minDigits = 2): string | null {
+  for (const m of s.matchAll(/[A-Za-z0-9][A-Za-z0-9/-]{1,}/g)) {
+    const t = m[0];
+    const idx = m.index ?? 0;
+    const end = idx + t.length;
+    const before = s.slice(Math.max(0, idx - 3), idx);
+    const after = s.slice(end, end + 4);
+    const digits = (t.match(/\d/g) ?? []).length;
+    if (digits < minDigits) continue;
+    if (/^(r|zar|usd|eur|gbp)$/i.test(t)) continue;
+    if (/[R$€£]\s*$/i.test(before)) continue;
+    if (/^[.,]\d{2}\b/.test(after)) continue;
+    if (/^\d{1,2}:\d{2}$/.test(t)) continue;
+    if (/\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(t)) continue;
+    if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(t)) continue;
+    return t.toUpperCase();
+  }
+  return null;
+}
+
+/** Find the transaction number printed near TXN or "transaction number".
+ *  Usually at the bottom of the slip. Returns null when none is found. */
+export function parseTransactionNumber(text: string): string | null {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.replace(/[|]/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const re = TXN_LABEL_RE.test(line) ? TXN_LABEL_RE : DOC_LABEL_RE.test(line) ? DOC_LABEL_RE : null;
+    if (!re) continue;
+    const m = line.match(re);
+    if (!m) continue;
+    // Look after the label on the same line first.
+    const after = line.slice((m.index ?? 0) + m[0].length);
+    const same = txnTokenFrom(after);
+    if (same) return same;
+    // Then look on the line below the label.
+    if (i + 1 < lines.length && lines[i + 1].length <= 30) {
+      const next = txnTokenFrom(lines[i + 1], 3);
+      if (next) return next;
+    }
+  }
+  return null;
+}
+
 export interface ParsedSlipFull extends ParsedSlip {
   rawText: string;
   supplierKey: string;
+  transactionNumber: string;
 }
 
 export function parseSlip(rawText: string, fallbackDate: string = todayIso()): ParsedSlipFull {
@@ -227,7 +294,8 @@ export function parseSlip(rawText: string, fallbackDate: string = todayIso()): P
   const supplier = parseSupplier(text);
   const date = parseDate(text) ?? fallbackDate;
   const amountCents = parseAmountCents(text) ?? 0;
-  return { supplier, supplierKey: supplierKey(supplier), date, amountCents, rawText };
+  const transactionNumber = parseTransactionNumber(text) ?? "";
+  return { supplier, supplierKey: supplierKey(supplier), date, amountCents, rawText, transactionNumber };
 }
 
 export function formatMoney(cents: number, currency = "ZAR"): string {
