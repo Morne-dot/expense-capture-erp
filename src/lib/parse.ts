@@ -39,7 +39,7 @@ function normaliseYear(y: number): number {
 }
 
 /** Try to find a date in a single line of text. Returns YYYY-MM-DD or null. */
-function tryParseDate(text: string): string | null {
+export function tryParseDate(text: string): string | null {
   const cleaned = text.replace(/[|]/g, " ");
   // ISO yyyy-mm-dd or yyyy/mm/dd
   let m = cleaned.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/);

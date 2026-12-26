@@ -16,6 +16,7 @@ import { STANDARD_ACCOUNTS, findAccount } from "./lib/accounts";
 import { sha256Hex, newId } from "./lib/hash";
 import { ocrDocument, isSupportedFile } from "./lib/ocr";
 import { parseSlip, supplierKey, todayIso } from "./lib/parse";
+import { applyLayout, learnLayout } from "./lib/layoutLearn";
 import { createStampedPdf, filedFileName } from "./lib/stamp";
 import { deleteFile, getFile, putFile } from "./lib/idb";
 import { isNativeMobile } from "./lib/camera";
@@ -159,17 +160,25 @@ export default function App() {
       try {
         const text = await ocrDocument(file, file.name, (p) => setProgress((prev) => ({ ...prev, [id]: p })));
         const parsed = parseSlip(text);
+        // Apply any layout previously learned for this supplier.
+        const learned = applyLayout(text, parsed.supplierKey, {
+          supplier: parsed.supplier,
+          date: parsed.date,
+          amountCents: parsed.amountCents,
+          transactionNumber: parsed.transactionNumber,
+        });
+        const refined = { ...parsed, supplier: learned.supplier, date: learned.date, amountCents: learned.amountCents, transactionNumber: learned.transactionNumber };
         const existing = slipsRef.current.find(
-          (s) => s.status === "posted" && s.supplierKey === parsed.supplierKey,
+          (s) => s.status === "posted" && s.supplierKey === refined.supplierKey,
         );
-        const supplier = existing && parsed.supplierKey !== supplierKey("Unknown supplier") ? existing.supplier : parsed.supplier;
+        const supplier = existing && refined.supplierKey !== supplierKey("Unknown supplier") ? existing.supplier : refined.supplier;
         // Check OCR quality: too little text means poor scan quality.
         const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
         const poorQuality = text.trim().length < 30 || wordCount < 5;
         let errorMsg: string | undefined;
         if (poorQuality) {
           errorMsg = "The scan quality is too low. Please rescan or enter the details manually.";
-        } else if (parsed.amountCents === 0) {
+        } else if (refined.amountCents === 0) {
           errorMsg = "Total not found in the text. Check the amount.";
         }
         // Duplicate check against posted slips.
@@ -177,14 +186,14 @@ export default function App() {
           const dup = slipsRef.current.find(
             (s) =>
               s.status === "posted" &&
-              ((parsed.amountCents > 0 &&
-                s.supplierKey === parsed.supplierKey &&
-                s.date === parsed.date &&
-                s.amountCents === parsed.amountCents) ||
-                (parsed.transactionNumber &&
+              ((refined.amountCents > 0 &&
+                s.supplierKey === refined.supplierKey &&
+                s.date === refined.date &&
+                s.amountCents === refined.amountCents) ||
+                (refined.transactionNumber &&
                   s.transactionNumber &&
-                  s.transactionNumber === parsed.transactionNumber &&
-                  s.supplierKey === parsed.supplierKey)),
+                  s.transactionNumber === refined.transactionNumber &&
+                  s.supplierKey === refined.supplierKey)),
           );
           if (dup) errorMsg = "Possible duplicate of a posted slip (same supplier, date, total or transaction number).";
         }
@@ -192,9 +201,9 @@ export default function App() {
           status: "needs_review",
           supplier,
           supplierKey: supplierKey(supplier),
-          date: parsed.date,
-          amountCents: parsed.amountCents,
-          transactionNumber: parsed.transactionNumber,
+          date: refined.date,
+          amountCents: refined.amountCents,
+          transactionNumber: refined.transactionNumber,
           ocrText: text.slice(0, 8000),
           error: errorMsg,
         });
@@ -354,6 +363,12 @@ export default function App() {
         return;
       }
       const supplier = values.supplier.trim() || "Unknown supplier";
+      learnLayout(supplierKey(supplier), slip.ocrText, {
+        supplier,
+        date: values.date,
+        amountCents: values.amountCents,
+        transactionNumber: (values.transactionNumber ?? slip.transactionNumber ?? "").trim(),
+      });
       const processedOn = todayIso();
       try {
         const original = (await getFile(`original:${id}`)) ?? (await getFile(`filed:${id}`));
@@ -409,12 +424,21 @@ export default function App() {
 
   const handleCorrect = useCallback(
     (id: string, values: { supplier: string; date: string; amountCents: number; accountNumber: string; transactionNumber?: string }) => {
+      const slip = slipsRef.current.find((s) => s.id === id);
       const account = findAccount(settingsRef.current.accounts, values.accountNumber);
       if (!account) {
         notify("Select an expense account.", "error");
         return;
       }
       const supplier = values.supplier.trim() || "Unknown supplier";
+      if (slip?.ocrText) {
+        learnLayout(supplierKey(supplier), slip.ocrText, {
+          supplier,
+          date: values.date,
+          amountCents: values.amountCents,
+          transactionNumber: (values.transactionNumber ?? slip.transactionNumber ?? "").trim(),
+        });
+      }
       updateSlip(id, {
         supplier,
         supplierKey: supplierKey(supplier),
