@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import type { AppSettings, SlipRecord } from "../lib/types";
-import { formatMoney, monthLabel } from "../lib/parse";
+import { formatMoney, monthLabel, formatDateDDMMYYYY } from "../lib/parse";
 import { exportRegisterToXlsx } from "../lib/excel";
 import type { ExcelExportResult } from "../lib/excel";
 import { getFile } from "../lib/idb";
@@ -31,6 +31,7 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
   const [month, setMonth] = useState("all");
   const [supplier, setSupplier] = useState("all");
   const [account, setAccount] = useState("all");
+  const [search, setSearch] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportResult, setExportResult] = useState<ExcelExportResult | null>(null);
 
@@ -48,15 +49,24 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
   );
 
   const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return slips
       .filter((s) => {
         if (month !== "all" && s.date.slice(0, 7) !== month) return false;
         if (supplier !== "all" && s.supplier !== supplier) return false;
         if (account !== "all" && s.accountNumber !== account) return false;
+        if (q) {
+          const haystack = [
+            s.supplier, s.accountNumber, s.accountName, s.date, s.date.slice(0, 7),
+            s.transactionNumber, s.analysis1, s.analysis2, s.analysis3, s.analysis4,
+            s.contraAccount, s.contraAccountName, s.filedFileName, s.fileHash,
+          ].filter(Boolean).join(" ").toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
         return true;
       })
       .sort((a, b) => (a.date === b.date ? (b.postedAt ?? "").localeCompare(a.postedAt ?? "") : b.date.localeCompare(a.date)));
-  }, [account, month, slips, supplier]);
+  }, [account, month, search, slips, supplier]);
 
   const totalCents = useMemo(() => filtered.reduce((sum, s) => sum + s.amountCents, 0), [filtered]);
   const filtersActive = month !== "all" || supplier !== "all" || account !== "all";
@@ -158,6 +168,10 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
 
       <section className="card">
         <div className="filter-bar">
+          <label className="field grow">
+            <span>Search</span>
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search supplier, account, date, month, analysis fields…" />
+          </label>
           <label className="field">
             <span>Month</span>
             <select value={month} onChange={(e) => setMonth(e.target.value)}>
@@ -212,6 +226,7 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
                   <th>Expense account</th>
                   <th className="num">Amount</th>
                   <th>TXN</th>
+                  <th>Contra</th>
                   <th>Source</th>
                   <th>Filed PDF</th>
                   <th aria-label="Actions" />
@@ -221,7 +236,7 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
                 {filtered.map((s) => (
                   <tr key={s.id}>
                     <td>
-                      <span className="date-cell">{s.date}</span>
+                      <span className="date-cell">{formatDateDDMMYYYY(s.date)}</span>
                       <small className="sub">{monthLabel(s.date.slice(0, 7))}</small>
                     </td>
                     <td>
@@ -234,6 +249,7 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
                     </td>
                     <td className="num"><strong>{formatMoney(s.amountCents, settings.currency)}</strong></td>
                     <td><small className="sub">{s.transactionNumber || "—"}</small></td>
+                    <td><small className="sub">{s.contraAccountName || s.contraAccount || "—"}</small></td>
                     <td><span className={`tag tag-${s.source}`}>{s.source}</span></td>
                     <td>
                       <div className="pdf-links">

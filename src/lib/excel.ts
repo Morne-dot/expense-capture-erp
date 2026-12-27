@@ -6,14 +6,16 @@
 import writeXlsxFile from "write-excel-file";
 import type { Cell } from "write-excel-file";
 import type { SlipRecord } from "./types";
-import { formatMoney } from "./parse";
+import { formatMoney, formatDateDDMMYYYY } from "./parse";
 
 const HEADER = [
   "Date", "Month", "Supplier", "Account Number", "Account Name", "Amount", "Amount (Cents)",
-  "Currency", "Source", "Transaction Number", "Filed PDF", "File Hash", "Processed On", "Posted At", "Posted By",
+  "Currency", "Source", "Transaction Number", "Contra Account", "Contra Account Name",
+  "Analysis 1", "Analysis 2", "Analysis 3", "Analysis 4",
+  "Filed PDF", "File Hash", "Processed On", "Posted At", "Posted By",
 ];
 
-const WIDTHS = [12, 9, 24, 10, 28, 14, 12, 9, 10, 18, 40, 20, 13, 22, 24].map((width) => ({ width }));
+const WIDTHS = [12, 9, 24, 10, 28, 14, 12, 9, 10, 18, 16, 20, 16, 16, 16, 16, 40, 20, 13, 22, 24].map((width) => ({ width }));
 
 export interface ExcelExportResult {
   fileName: string;
@@ -28,7 +30,7 @@ export function registerRows(slips: SlipRecord[], currency: string, accounts: { 
   for (const s of slips) {
     const account = accounts.find((a) => a.number === s.accountNumber);
     rows.push([
-      { value: s.date, type: String },
+      { value: formatDateDDMMYYYY(s.date), type: String },
       { value: s.date.slice(0, 7), type: String },
       { value: s.supplier, type: String },
       { value: s.accountNumber, type: String },
@@ -38,6 +40,12 @@ export function registerRows(slips: SlipRecord[], currency: string, accounts: { 
       { value: currency, type: String },
       { value: s.source, type: String },
       { value: s.transactionNumber ?? "", type: String },
+      { value: s.contraAccount ?? "", type: String },
+      { value: s.contraAccountName ?? "", type: String },
+      { value: s.analysis1 ?? "", type: String },
+      { value: s.analysis2 ?? "", type: String },
+      { value: s.analysis3 ?? "", type: String },
+      { value: s.analysis4 ?? "", type: String },
       { value: s.filedFileName ?? "", type: String },
       { value: s.fileHash, type: String },
       { value: s.processedOn ?? "", type: String },
@@ -51,6 +59,125 @@ export function registerRows(slips: SlipRecord[], currency: string, accounts: { 
     { value: formatMoney(slips.reduce((sum, s) => sum + s.amountCents, 0), currency), type: String, fontWeight: "bold" },
     { value: slips.reduce((sum, s) => sum + s.amountCents, 0) / 100, type: Number, fontWeight: "bold" },
   ]);
+  return rows;
+}
+
+/** Build a dashboard sheet summarising expenses by account, supplier, month. */
+export function dashboardRows(slips: SlipRecord[], currency: string, accounts: { number: string; name: string }[]) {
+  const totalCents = slips.reduce((sum, s) => sum + s.amountCents, 0);
+  const rows: Cell[][] = [];
+
+  // Title
+  rows.push([{ value: "Expense Capture ERP - Dashboard", type: String, fontWeight: "bold", fontSize: 14 }]);
+  rows.push([{ value: `Generated ${new Date().toISOString().slice(0, 10)}`, type: String }]);
+  rows.push([{ value: `Currency: ${currency}`, type: String }]);
+  rows.push([]);
+
+  // Summary
+  rows.push([{ value: "Summary", type: String, fontWeight: "bold", backgroundColor: "#E6F4F0" }]);
+  rows.push([{ value: "Total lines", type: String }, { value: slips.length, type: Number }]);
+  rows.push([{ value: "Total amount", type: String }, { value: formatMoney(totalCents, currency), type: String }]);
+  rows.push([{ value: "Total (numeric)", type: String }, { value: totalCents / 100, type: Number }]);
+  rows.push([]);
+
+  // By expense account
+  rows.push([{ value: "By Expense Account", type: String, fontWeight: "bold", backgroundColor: "#E6F4F0" }]);
+  rows.push([
+    { value: "Account", type: String, fontWeight: "bold" },
+    { value: "Name", type: String, fontWeight: "bold" },
+    { value: "Lines", type: String, fontWeight: "bold" },
+    { value: "Amount", type: String, fontWeight: "bold" },
+  ]);
+  const byAccount = new Map<string, { count: number; cents: number }>();
+  for (const s of slips) {
+    const key = s.accountNumber || "—";
+    const entry = byAccount.get(key) ?? { count: 0, cents: 0 };
+    entry.count++;
+    entry.cents += s.amountCents;
+    byAccount.set(key, entry);
+  }
+  for (const [num, v] of [...byAccount.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const acc = accounts.find((a) => a.number === num);
+    rows.push([
+      { value: num, type: String },
+      { value: acc?.name ?? "Unknown", type: String },
+      { value: v.count, type: Number },
+      { value: v.cents / 100, type: Number },
+    ]);
+  }
+  rows.push([]);
+
+  // By supplier
+  rows.push([{ value: "By Supplier", type: String, fontWeight: "bold", backgroundColor: "#E6F4F0" }]);
+  rows.push([
+    { value: "Supplier", type: String, fontWeight: "bold" },
+    { value: "Lines", type: String, fontWeight: "bold" },
+    { value: "Amount", type: String, fontWeight: "bold" },
+  ]);
+  const bySupplier = new Map<string, { count: number; cents: number }>();
+  for (const s of slips) {
+    const key = s.supplier || "Unknown";
+    const entry = bySupplier.get(key) ?? { count: 0, cents: 0 };
+    entry.count++;
+    entry.cents += s.amountCents;
+    bySupplier.set(key, entry);
+  }
+  for (const [name, v] of [...bySupplier.entries()].sort((a, b) => b[1].cents - a[1].cents)) {
+    rows.push([
+      { value: name, type: String },
+      { value: v.count, type: Number },
+      { value: v.cents / 100, type: Number },
+    ]);
+  }
+  rows.push([]);
+
+  // By month
+  rows.push([{ value: "By Month", type: String, fontWeight: "bold", backgroundColor: "#E6F4F0" }]);
+  rows.push([
+    { value: "Month", type: String, fontWeight: "bold" },
+    { value: "Lines", type: String, fontWeight: "bold" },
+    { value: "Amount", type: String, fontWeight: "bold" },
+  ]);
+  const byMonth = new Map<string, { count: number; cents: number }>();
+  for (const s of slips) {
+    const key = s.date.slice(0, 7);
+    const entry = byMonth.get(key) ?? { count: 0, cents: 0 };
+    entry.count++;
+    entry.cents += s.amountCents;
+    byMonth.set(key, entry);
+  }
+  for (const [ym, v] of [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    rows.push([
+      { value: ym, type: String },
+      { value: v.count, type: Number },
+      { value: v.cents / 100, type: Number },
+    ]);
+  }
+  rows.push([]);
+
+  // By contra account
+  rows.push([{ value: "By Contra Account", type: String, fontWeight: "bold", backgroundColor: "#E6F4F0" }]);
+  rows.push([
+    { value: "Contra Account", type: String, fontWeight: "bold" },
+    { value: "Lines", type: String, fontWeight: "bold" },
+    { value: "Amount", type: String, fontWeight: "bold" },
+  ]);
+  const byContra = new Map<string, { count: number; cents: number }>();
+  for (const s of slips) {
+    const key = s.contraAccountName || s.contraAccount || "None";
+    const entry = byContra.get(key) ?? { count: 0, cents: 0 };
+    entry.count++;
+    entry.cents += s.amountCents;
+    byContra.set(key, entry);
+  }
+  for (const [name, v] of [...byContra.entries()].sort((a, b) => b[1].cents - a[1].cents)) {
+    rows.push([
+      { value: name, type: String },
+      { value: v.count, type: Number },
+      { value: v.cents / 100, type: Number },
+    ]);
+  }
+
   return rows;
 }
 
@@ -69,9 +196,16 @@ export async function exportRegisterToXlsx(
   currency: string,
   accounts: { number: string; name: string }[],
 ): Promise<ExcelExportResult> {
-  const rows = registerRows(slips, currency, accounts);
+  const dashboard = dashboardRows(slips, currency, accounts);
+  const register = registerRows(slips, currency, accounts);
+
+  // writeXlsxFile supports multiple sheets via an array of { sheet, data, columns }
+  const blob = await writeXlsxFile(
+    [dashboard, register],
+    { sheets: ["Dashboard", "Register"], columns: [[{ width: 30 }, { width: 28 }, { width: 12 }, { width: 16 }], WIDTHS] },
+  );
+
   const fileName = `expense-register-${new Date().toISOString().slice(0, 10)}.xlsx`;
-  const blob = await writeXlsxFile(rows, { sheet: "Register", columns: WIDTHS });
 
   // Windows desktop app: save to the Downloads folder and report the path.
   const desktop = window.erpDesktop;

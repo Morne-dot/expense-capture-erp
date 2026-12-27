@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Check, Mic, MicOff, X } from "lucide-react";
 import type { ExpenseAccount } from "../lib/types";
 import { parseVoiceCommand } from "../lib/voiceParse";
-import { isSpeechSupported, listenOnce } from "../lib/speech";
+import { isSpeechSupported, listenOnce, requestMicPermission } from "../lib/speech";
 import { formatMoney } from "../lib/parse";
 
 interface Values {
@@ -16,6 +16,7 @@ interface Values {
   amountCents: number;
   accountNumber: string;
   transactionNumber: string;
+  contraAccount?: string;
 }
 
 interface Props {
@@ -34,6 +35,7 @@ export default function VoiceEntry({ accounts, currency, onSubmit, onClose, onNo
   const [amount, setAmount] = useState("");
   const [transactionNumber, setTransactionNumber] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
+  const [contraAccount, setContraAccount] = useState("");
 
   useEffect(() => {
     if (!transcript.trim()) return;
@@ -44,12 +46,18 @@ export default function VoiceEntry({ accounts, currency, onSubmit, onClose, onNo
     if (!amount && cmd.amountCents) setAmount((cmd.amountCents / 100).toFixed(2));
     if (!transactionNumber && cmd.transactionNumber) setTransactionNumber(cmd.transactionNumber);
     if (!accountNumber && cmd.accountNumber) setAccountNumber(cmd.accountNumber);
+    if (!contraAccount && cmd.contraAccount) setContraAccount(cmd.contraAccount);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transcript]);
 
   async function startListening() {
     if (!isSpeechSupported()) {
       onNotify("Voice input is not supported in this browser. Type the sentence instead.", "error");
+      return;
+    }
+    const permissionGranted = await requestMicPermission();
+    if (!permissionGranted) {
+      onNotify("Microphone permission not granted. Type your sentence instead.", "error");
       return;
     }
     setListening(true);
@@ -85,6 +93,7 @@ export default function VoiceEntry({ accounts, currency, onSubmit, onClose, onNo
       amountCents: cents,
       accountNumber,
       transactionNumber: transactionNumber.trim(),
+      contraAccount,
     });
   }
 

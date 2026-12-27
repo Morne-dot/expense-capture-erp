@@ -19,7 +19,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import type { AppSettings, AppUser, SlipRecord } from "../lib/types";
-import { formatMoney } from "../lib/parse";
+import { formatMoney, formatDateDDMMYYYY } from "../lib/parse";
 import { findAccount } from "../lib/accounts";
 import { captureWithPhoneCamera, isWebCameraSupported } from "../lib/camera";
 import CameraDialog from "./CameraDialog";
@@ -266,7 +266,7 @@ export default function Inbox({
                       </div>
                     ) : (
                       <div className="queue-meta">
-                        <span><b>Date</b> {slip.date}</span>
+                        <span><b>Date</b> {formatDateDDMMYYYY(slip.date)}</span>
                         <span><b>Total</b> {formatMoney(slip.amountCents, settings.currency)}</span>
                         {slip.error && <span className="warn-text"><AlertTriangle size={13} /> {slip.error}</span>}
                       </div>

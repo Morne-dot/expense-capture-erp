@@ -51,6 +51,8 @@ const LS = {
 const DEFAULT_SETTINGS: AppSettings = {
   currency: "ZAR",
   accounts: STANDARD_ACCOUNTS,
+  analysisFieldNames: { field1: "Analysis 1", field2: "Analysis 2", field3: "Analysis 3", field4: "Analysis 4" },
+  contraAccounts: { pettyCash: "Petty Cash", creditCard: "Credit Card", eft: "EFT / Cheque Account" },
 };
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -79,6 +81,8 @@ export default function App() {
       ...DEFAULT_SETTINGS,
       ...saved,
       accounts: saved?.accounts?.length ? saved.accounts : STANDARD_ACCOUNTS,
+      analysisFieldNames: saved?.analysisFieldNames ?? DEFAULT_SETTINGS.analysisFieldNames,
+      contraAccounts: saved?.contraAccounts ?? DEFAULT_SETTINGS.contraAccounts,
     };
   });
   const [slips, setSlipsState] = useState<SlipRecord[]>(() =>
@@ -358,7 +362,7 @@ export default function App() {
   const correcting = correctingId ? slips.find((s) => s.id === correctingId) ?? null : null;
 
   const handlePost = useCallback(
-    async (id: string, values: { supplier: string; date: string; amountCents: number; accountNumber: string; transactionNumber?: string }) => {
+    async (id: string, values: { supplier: string; date: string; amountCents: number; accountNumber: string; transactionNumber?: string; analysis1?: string; analysis2?: string; analysis3?: string; analysis4?: string; contraAccount?: string }) => {
       const slip = slipsRef.current.find((s) => s.id === id);
       if (!slip) return;
       const account = findAccount(settingsRef.current.accounts, values.accountNumber);
@@ -386,6 +390,12 @@ export default function App() {
           accountNumber: account.number,
           accountName: account.name,
           processedOn,
+          analysis1: values.analysis1?.trim() || "",
+          analysis2: values.analysis2?.trim() || "",
+          analysis3: values.analysis3?.trim() || "",
+          analysis4: values.analysis4?.trim() || "",
+          contraAccount: values.contraAccount || "",
+          contraAccountName: values.contraAccount === "petty_cash" ? "Petty Cash" : values.contraAccount === "credit_card" ? "Credit Card" : values.contraAccount === "eft" ? "EFT / Cheque Account" : "",
         };
         if (original) {
           const fileName = filedFileName({ date: values.date, supplier, reference: id });
@@ -427,7 +437,7 @@ export default function App() {
   );
 
   const handleCorrect = useCallback(
-    (id: string, values: { supplier: string; date: string; amountCents: number; accountNumber: string; transactionNumber?: string }) => {
+    (id: string, values: { supplier: string; date: string; amountCents: number; accountNumber: string; transactionNumber?: string; analysis1?: string; analysis2?: string; analysis3?: string; analysis4?: string; contraAccount?: string }) => {
       const slip = slipsRef.current.find((s) => s.id === id);
       const account = findAccount(settingsRef.current.accounts, values.accountNumber);
       if (!account) {
@@ -449,8 +459,13 @@ export default function App() {
         date: values.date,
         amountCents: values.amountCents,
         transactionNumber: values.transactionNumber?.trim() || "",
+        analysis1: values.analysis1?.trim() || "",
+        analysis2: values.analysis2?.trim() || "",
+        analysis3: values.analysis3?.trim() || "",
+        analysis4: values.analysis4?.trim() || "",
         accountNumber: account.number,
         accountName: account.name,
+        contraAccount: values.contraAccount || "",
       });
       setCorrectingId(null);
       notify("Line corrected.", "success");
@@ -476,7 +491,7 @@ export default function App() {
   );
 
   const handleManual = useCallback(
-    (values?: { supplier?: string; date?: string; amountCents?: number; transactionNumber?: string; accountNumber?: string }) => {
+    (values?: { supplier?: string; date?: string; amountCents?: number; transactionNumber?: string; accountNumber?: string; contraAccount?: string }) => {
       const id = newId();
       const now = new Date().toISOString();
       const email = userRef.current?.email ?? "local";
@@ -493,6 +508,7 @@ export default function App() {
         date: values?.date ?? todayIso(),
         amountCents: values?.amountCents ?? 0,
         transactionNumber: values?.transactionNumber ?? "",
+        contraAccount: values?.contraAccount ?? "",
         accountNumber: account ? account.number : "",
         accountName: account ? account.name : "",
         status: "needs_review",
@@ -734,6 +750,8 @@ export default function App() {
           postedSlips={slips.filter((s) => s.status === "posted")}
           accounts={settings.accounts}
           currency={settings.currency}
+          analysisFieldNames={settings.analysisFieldNames}
+          contraAccounts={settings.contraAccounts}
           onSubmit={(values) => void handlePost(activeReview.id, values)}
           onLater={() => {
             setDismissed((prev) => new Set(prev).add(activeReview.id));
@@ -765,6 +783,8 @@ export default function App() {
           postedSlips={slips.filter((s) => s.status === "posted")}
           accounts={settings.accounts}
           currency={settings.currency}
+          analysisFieldNames={settings.analysisFieldNames}
+          contraAccounts={settings.contraAccounts}
           onSubmit={(values) => handleCorrect(correcting.id, values)}
           onLater={() => setCorrectingId(null)}
           onAttachFile={handleAttachFile}

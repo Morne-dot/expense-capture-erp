@@ -38,6 +38,14 @@ export interface SlipRecord {
   filedFileName?: string;
   watchSourcePath?: string | null;
   updatedAt?: string;
+  // Contra account (journal entry)
+  contraAccount?: string; // "petty_cash" | "credit_card" | "eft" | account number
+  contraAccountName?: string;
+  // 4 additional renameable transaction analysis fields
+  analysis1?: string;
+  analysis2?: string;
+  analysis3?: string;
+  analysis4?: string;
 }
 
 export interface Tombstone {
@@ -59,6 +67,12 @@ export interface AppUser {
   mode: "local";
 }
 
+export interface AnalysisFieldNames {
+  field1: string;
+  field2: string;
+  field3: string;
+  field4: string;
+}
 
 export interface AppSettings {
   currency: string;
@@ -66,4 +80,6 @@ export interface AppSettings {
   watchDir?: string;
   archiveDir?: string;
   cloud?: CloudConfig;
+  analysisFieldNames?: AnalysisFieldNames;
+  contraAccounts?: { pettyCash: string; creditCard: string; eft: string };
 }

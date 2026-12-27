@@ -168,9 +168,15 @@ export function parseAmountCents(text: string): number | null {
   }
 
   for (let i = 0; i < lines.length; i++) {
-    // Drop bracketed reference tokens like [12] so they are not read as money.
-    const line = lines[i].replace(/\[[^\]]*\]/g, " ");
-    const vals = moneyCandidates(line);
+    // Drop bracketed reference tokens like [12] (and other bracket styles) so they are not read as money.
+    const line = lines[i]
+      .replace(/\[[^\]]*\]/g, " ")
+      .replace(/\[\s*[^\]]*\s*\]/g, " ")
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\{[^}]*\}/g, " ");
+    // Also strip any remaining bracket-adjacent numbers that look like reference codes.
+    const cleanedLine = line.replace(/\b\d{1,3}\b(?=\s*\])/g, " ");
+    const vals = moneyCandidates(cleanedLine);
     if (vals.length) allHits.push(...vals);
     if (!/\btotal\b/i.test(line) || /\b(sub\s*total|subtotal|vat|tax)\b/i.test(line)) continue;
     // A row like "Total items 12" is an item count, not the money total.
@@ -277,7 +283,7 @@ export function parseTransactionNumber(text: string): string | null {
   // A line counts as a transaction-number label when it names one of these
   // concepts AND either carries a digit or a number marker (no, #, :).
   const isLabel = (line: string) =>
-    /\b(txn|transaction|trans|receipt|invoice|slip|doc(?:ument)?|ref(?:erence)?)\b/i.test(line) &&
+    /\b(txn|transaction|trans(?:action)?|receipt|invoice|slip|doc(?:ument)?|ref(?:erence)?|checkers)\b/i.test(line) &&
     (/\d/.test(line) || /\b(no|nr|number|#|:)\b/i.test(line));
 
   // 1. Labelled occurrence: value on the same line or the line below.
@@ -296,10 +302,18 @@ export function parseTransactionNumber(text: string): string | null {
   }
 
   // 2. Fallback: a short code-like token on one of the last few lines.
-  const tail = lines.slice(-6);
+  const tail = lines.slice(-8);
   for (let i = tail.length - 1; i >= 0; i--) {
     const tok = txnTokenFrom(tail[i], 3);
     if (tok) return tok;
+  }
+  // 3. Checkers-specific: look for a numeric code near the bottom after a line with "slip" or "receipt".
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 12); i--) {
+    if (/\b(slip|receipt|txn|transaction)\b/i.test(lines[i])) {
+      const next = i + 1 < lines.length ? lines[i + 1] : "";
+      const tok = txnTokenFrom(next, 2) ?? txnTokenFrom(lines[i], 2);
+      if (tok) return tok;
+    }
   }
   return null;
 }
@@ -321,6 +335,14 @@ export function parseSlip(rawText: string, fallbackDate: string = todayIso()): P
 
 export function formatMoney(cents: number, currency = "ZAR"): string {
   return new Intl.NumberFormat("en-ZA", { style: "currency", currency, minimumFractionDigits: 2 }).format(cents / 100);
+}
+
+/** Format an ISO date (YYYY-MM-DD) as dd/mm/yyyy for display. */
+export function formatDateDDMMYYYY(iso: string): string {
+  if (!iso) return "";
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return iso;
+  return `${m[3]}/${m[2]}/${m[1]}`;
 }
 
 export function monthLabel(ym: string): string {

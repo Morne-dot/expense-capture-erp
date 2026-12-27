@@ -14,6 +14,7 @@ export interface VoiceCommand {
   amountCents: number;
   transactionNumber: string;
   accountNumber: string;
+  contraAccount: string;
   missing: string[];
 }
 
@@ -98,6 +99,14 @@ function findAccountNumber(t: string, accounts: ExpenseAccount[] = []): string {
   m = t.match(/\bto\s+([0-9]{3,6})\b/i);
   if (m) return m[1];
 
+  // Contra account shortcuts.
+  m = t.match(/\bpett(?:y|cash)?\b/i);
+  if (m) return "petty_cash";
+  m = t.match(/\bcredit\s+card\b/i);
+  if (m) return "credit_card";
+  m = t.match(/\beft\b/i);
+  if (m) return "eft";
+
   // Otherwise match by a part of the account description/name.
   // e.g. "allocated to fuel account" -> Motor Vehicle - Fuel (6100)
   const descMatch = t.match(/(?:allocated\s+to|account)\s+([a-z][a-z0-9&' -]*?)(?=\s+(?:account|for|on|date|today|amount|transaction|txn|trans)\b|$)/i);
@@ -128,11 +137,16 @@ export function parseVoiceCommand(transcript: string, accounts: ExpenseAccount[]
   const amountCents = findAmount(t);
   const transactionNumber = findTransactionNumber(t);
   const accountNumber = findAccountNumber(t, accounts);
+  // Contra account detection
+  let contraAccount = "";
+  if (/\bpett(?:y|cash)?\b/i.test(t)) contraAccount = "petty_cash";
+  else if (/\bcredit\s+card\b/i.test(t)) contraAccount = "credit_card";
+  else if (/\beft\b/i.test(t)) contraAccount = "eft";
 
   const missing: string[] = [];
   if (!supplier) missing.push("supplier");
   if (!amountCents) missing.push("amount");
   if (!accountNumber) missing.push("account number");
 
-  return { action, supplier, date, amountCents, transactionNumber, accountNumber, missing };
+  return { action, supplier, date, amountCents, transactionNumber, accountNumber, contraAccount, missing };
 }

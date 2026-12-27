@@ -4,7 +4,7 @@
  */
 
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import { formatMoney, todayIso } from "./parse";
+import { formatMoney, formatDateDDMMYYYY, todayIso } from "./parse";
 
 export interface StampMeta {
   supplier: string;
@@ -80,7 +80,7 @@ async function drawStamp({ pdfDoc, pageIndex, meta }: StampPageArgs): Promise<vo
     font: regular,
     color: rgb(0.1, 0.1, 0.1),
   });
-  const line3 = `${meta.supplier.slice(0, 30)} | ${meta.date} | ${formatMoney(meta.amountCents, meta.currency)}${meta.transactionNumber ? ` | TXN ${meta.transactionNumber.slice(0, 16)}` : ""}`;
+  const line3 = `${meta.supplier.slice(0, 30)} | ${formatDateDDMMYYYY(meta.date)} | ${formatMoney(meta.amountCents, meta.currency)}${meta.transactionNumber ? ` | TXN ${meta.transactionNumber.slice(0, 16)}` : ""}`;
   page.drawText(line3.slice(0, 58), {
     x: x + 12,
     y: y + stampH - 53,

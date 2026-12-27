@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, FileText, X } from "lucide-react";
 import type { ExpenseAccount, SlipRecord } from "../lib/types";
-import { formatMoney, monthLabel, supplierKey, learnAccountFromText } from "../lib/parse";
+import { formatMoney, monthLabel, supplierKey, learnAccountFromText, formatDateDDMMYYYY } from "../lib/parse";
 import { getFile } from "../lib/idb";
 import { predictAccount, learnAccount } from "../lib/learn";
 
@@ -16,6 +16,11 @@ interface Values {
   amountCents: number;
   accountNumber: string;
   transactionNumber: string;
+  analysis1?: string;
+  analysis2?: string;
+  analysis3?: string;
+  analysis4?: string;
+  contraAccount?: string; // petty_cash | credit_card | eft | account number
 }
 
 interface Props {
@@ -24,18 +29,25 @@ interface Props {
   postedSlips: SlipRecord[];
   accounts: ExpenseAccount[];
   currency: string;
+  analysisFieldNames?: { field1: string; field2: string; field3: string; field4: string };
+  contraAccounts?: { pettyCash: string; creditCard: string; eft: string };
   onSubmit: (values: Values) => void;
   onLater: () => void;
   onDiscard?: () => void;
   onAttachFile?: (id: string, file: File) => Promise<void>;
 }
 
-export default function ReviewDialog({ mode, record, postedSlips, accounts, currency, onSubmit, onLater, onDiscard, onAttachFile }: Props) {
+export default function ReviewDialog({ mode, record, postedSlips, accounts, currency, analysisFieldNames, contraAccounts, onSubmit, onLater, onDiscard, onAttachFile }: Props) {
   const [supplier, setSupplier] = useState(record.supplier || "");
   const [date, setDate] = useState(record.date);
   const [amount, setAmount] = useState((record.amountCents / 100).toFixed(2));
   const [transactionNumber, setTransactionNumber] = useState(record.transactionNumber || "");
   const [accountNumber, setAccountNumber] = useState(record.accountNumber || "");
+  const [analysis1, setAnalysis1] = useState(record.analysis1 || "");
+  const [analysis2, setAnalysis2] = useState(record.analysis2 || "");
+  const [analysis3, setAnalysis3] = useState(record.analysis3 || "");
+  const [analysis4, setAnalysis4] = useState(record.analysis4 || "");
+  const [contraAccount, setContraAccount] = useState(record.contraAccount || "");
 
   const autoSuggestedAccount = useMemo(() => {
     if (record.ocrText) {
@@ -173,7 +185,7 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
       learnAccount(supplier.trim(), record.ocrText, selectedAccount.number);
     }
     setError(null);
-    onSubmit({ supplier: supplier.trim(), date, amountCents, accountNumber: selectedAccount.number, transactionNumber: transactionNumber.trim() });
+    onSubmit({ supplier: supplier.trim(), date, amountCents, accountNumber: selectedAccount.number, transactionNumber: transactionNumber.trim(), analysis1: analysis1.trim(), analysis2: analysis2.trim(), analysis3: analysis3.trim(), analysis4: analysis4.trim(), contraAccount });
   }
 
   return (
@@ -211,7 +223,7 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
           <div>
             <p className="eyebrow">{isCorrect ? "Correct posted line" : "Step 2 · Confirm"}</p>
             <h2>{isCorrect ? "Edit line details" : "Review expense slip"}</h2>
-            <p className="muted">OCR filled the fields below. Check them, then pick the expense account. That account is the only thing you must choose.</p>
+            <p className="muted">OCR filled the fields below. Check them, then pick the expense account. That account is the only thing you must choose. The app learns from your corrections to improve OCR for this supplier next time.</p>
           </div>
 
           {record.error && (
@@ -234,6 +246,31 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
             <label className="field span-2">
               <span>Transaction number</span>
               <input value={transactionNumber} onChange={(e) => setTransactionNumber(e.target.value)} placeholder="TXN number from the slip" />
+            </label>
+            <label className="field span-2">
+              <span>Contra account (credit side)</span>
+              <select value={contraAccount} onChange={(e) => setContraAccount(e.target.value)}>
+                <option value="">— No contra account —</option>
+                <option value="petty_cash">Petty Cash ({contraAccounts?.pettyCash || "Petty Cash"})</option>
+                <option value="credit_card">Credit Card ({contraAccounts?.creditCard || "Credit Card"})</option>
+                <option value="eft">EFT / Cheque Account ({contraAccounts?.eft || "EFT"})</option>
+              </select>
+            </label>
+            <label className="field span-2">
+              <span>{analysisFieldNames?.field1 || "Analysis field 1"}</span>
+              <input value={analysis1} onChange={(e) => setAnalysis1(e.target.value)} placeholder="Optional" />
+            </label>
+            <label className="field span-2">
+              <span>{analysisFieldNames?.field2 || "Analysis field 2"}</span>
+              <input value={analysis2} onChange={(e) => setAnalysis2(e.target.value)} placeholder="Optional" />
+            </label>
+            <label className="field span-2">
+              <span>{analysisFieldNames?.field3 || "Analysis field 3"}</span>
+              <input value={analysis3} onChange={(e) => setAnalysis3(e.target.value)} placeholder="Optional" />
+            </label>
+            <label className="field span-2">
+              <span>{analysisFieldNames?.field4 || "Analysis field 4"}</span>
+              <input value={analysis4} onChange={(e) => setAnalysis4(e.target.value)} placeholder="Optional" />
             </label>
             <label className="field span-2">
               <span>
@@ -259,7 +296,7 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
               </p>
               <ul>
                 {duplicates.map((d) => (
-                  <li key={d.id}>{d.date} · {d.supplier} · {formatMoney(d.amountCents, currency)} · acct {d.accountNumber} ({monthLabel(d.date.slice(0, 7))})</li>
+                                          <li key={d.id}>{formatDateDDMMYYYY(d.date)} · {d.supplier} · {formatMoney(d.amountCents, currency)} · acct {d.accountNumber} ({monthLabel(d.date.slice(0, 7))})</li>
                 ))}
               </ul>
               <label className="check-line">

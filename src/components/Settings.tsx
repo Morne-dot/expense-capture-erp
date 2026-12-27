@@ -15,7 +15,7 @@ import {
   Smartphone,
   Trash2,
 } from "lucide-react";
-import type { AppSettings, CloudConfig, ExpenseAccount, SlipRecord } from "../lib/types";
+import type { AppSettings, CloudConfig, ExpenseAccount, SlipRecord, AnalysisFieldNames } from "../lib/types";
 import { cloudLogin, cloudRegister } from "../lib/cloud";
 import { APP_VERSION } from "../lib/version";
 
@@ -44,6 +44,12 @@ export default function Settings({
 }: Props) {
   const [newNumber, setNewNumber] = useState("");
   const [newName, setNewName] = useState("");
+  const [analysisNames, setAnalysisNames] = useState<AnalysisFieldNames>(
+    settings.analysisFieldNames ?? { field1: "Analysis 1", field2: "Analysis 2", field3: "Analysis 3", field4: "Analysis 4" },
+  );
+  const [contraPetty, setContraPetty] = useState(settings.contraAccounts?.pettyCash ?? "Petty Cash");
+  const [contraCard, setContraCard] = useState(settings.contraAccounts?.creditCard ?? "Credit Card");
+  const [contraEft, setContraEft] = useState(settings.contraAccounts?.eft ?? "EFT / Cheque Account");
   const [folderBusy, setFolderBusy] = useState<string | null>(null);
   const [cloudUrl, setCloudUrl] = useState(settings.cloud?.url || "");
   const [cloudEmail, setCloudEmail] = useState(settings.cloud?.email || "");
@@ -360,6 +366,61 @@ export default function Settings({
             ? "Cloud link is on. Clear local slips removes only this device. Cloud slips stay and load again on the next sync."
             : "Clear local slips removes the slips and PDF copies stored on this device."}
         </p>
+      </section>
+
+      <section className="card settings-card">
+        <div className="card-head">
+          <div>
+            <h2>Analysis fields &amp; contra accounts</h2>
+            <p className="muted">Rename the 4 extra transaction analysis fields and set the contra account labels used in the journal batch.</p>
+          </div>
+        </div>
+        <div className="field-grid two">
+          <label className="field">
+            <span>Analysis field 1 name</span>
+            <input value={analysisNames.field1} onChange={(e) => setAnalysisNames({ ...analysisNames, field1: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Analysis field 2 name</span>
+            <input value={analysisNames.field2} onChange={(e) => setAnalysisNames({ ...analysisNames, field2: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Analysis field 3 name</span>
+            <input value={analysisNames.field3} onChange={(e) => setAnalysisNames({ ...analysisNames, field3: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>Analysis field 4 name</span>
+            <input value={analysisNames.field4} onChange={(e) => setAnalysisNames({ ...analysisNames, field4: e.target.value })} />
+          </label>
+        </div>
+        <div className="field-grid two">
+          <label className="field">
+            <span>Petty Cash account label</span>
+            <input value={contraPetty} onChange={(e) => setContraPetty(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Credit Card account label</span>
+            <input value={contraCard} onChange={(e) => setContraCard(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>EFT / Cheque account label</span>
+            <input value={contraEft} onChange={(e) => setContraEft(e.target.value)} />
+          </label>
+        </div>
+        <div className="button-row">
+          <button
+            className="btn btn-primary"
+            onClick={() => {
+              onUpdateSettings({
+                analysisFieldNames: analysisNames,
+                contraAccounts: { pettyCash: contraPetty, creditCard: contraCard, eft: contraEft },
+              });
+              onNotify("Analysis fields and contra accounts saved.", "success");
+            }}
+          >
+            Save
+          </button>
+        </div>
       </section>
 
               <p className="foot-note">Expense Capture ERP v{APP_VERSION} · Copyright Morné Rossouw @ Omni-Tech 2026</p>

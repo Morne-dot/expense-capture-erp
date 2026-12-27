@@ -10,6 +10,20 @@ export function isSpeechSupported(): boolean {
   );
 }
 
+/** Request microphone permission (needed on Android WebView). */
+export async function requestMicPermission(): Promise<boolean> {
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      return true;
+    }
+    return true; // assume granted on desktop
+  } catch {
+    return false;
+  }
+}
+
 export function listenOnce(lang = "en-ZA", timeoutMs = 12000): Promise<string> {
   return new Promise((resolve, reject) => {
     const Ctor =
@@ -46,7 +60,14 @@ export function listenOnce(lang = "en-ZA", timeoutMs = 12000): Promise<string> {
       finish(transcript);
     };
     rec.onerror = (e: any) => {
-      finish(null, new Error(e?.error ? String(e.error) : "Speech recognition error"));
+      const code = e?.error ? String(e.error) : "Speech recognition error";
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        finish(null, new Error("Microphone permission denied. Please allow microphone access in your browser or device settings."));
+      } else if (code === "network") {
+        finish(null, new Error("Network error: speech recognition needs an internet connection. Type your sentence instead."));
+      } else {
+        finish(null, new Error(code));
+      }
     };
     rec.onend = () => {
       // If no result arrived, resolve with empty string.
