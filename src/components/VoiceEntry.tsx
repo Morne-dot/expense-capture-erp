@@ -16,18 +16,21 @@ interface Values {
   amountCents: number;
   accountNumber: string;
   transactionNumber: string;
-  contraAccount?: string;
+  contraAccount: string;
+  analysis: { analysis1?: string; analysis2?: string; analysis3?: string; analysis4?: string };
 }
 
 interface Props {
   accounts: ExpenseAccount[];
   currency: string;
+  analysisFieldNames?: { field1: string; field2: string; field3: string; field4: string };
+  contraAccounts?: { pettyCash: string; creditCard: string; eft: string };
   onSubmit: (values: Values) => void;
   onClose: () => void;
   onNotify: (message: string, kind?: "info" | "success" | "error" | "warning") => void;
 }
 
-export default function VoiceEntry({ accounts, currency, onSubmit, onClose, onNotify }: Props) {
+export default function VoiceEntry({ accounts, currency, analysisFieldNames, contraAccounts, onSubmit, onClose, onNotify }: Props) {
   const [transcript, setTranscript] = useState("");
   const [listening, setListening] = useState(false);
   const [supplier, setSupplier] = useState("");
@@ -36,6 +39,10 @@ export default function VoiceEntry({ accounts, currency, onSubmit, onClose, onNo
   const [transactionNumber, setTransactionNumber] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [contraAccount, setContraAccount] = useState("");
+  const [analysis1, setAnalysis1] = useState("");
+  const [analysis2, setAnalysis2] = useState("");
+  const [analysis3, setAnalysis3] = useState("");
+  const [analysis4, setAnalysis4] = useState("");
 
   useEffect(() => {
     if (!transcript.trim()) return;
@@ -94,6 +101,7 @@ export default function VoiceEntry({ accounts, currency, onSubmit, onClose, onNo
       accountNumber,
       transactionNumber: transactionNumber.trim(),
       contraAccount,
+      analysis: { analysis1, analysis2, analysis3, analysis4 },
     });
   }
 
@@ -162,6 +170,34 @@ export default function VoiceEntry({ accounts, currency, onSubmit, onClose, onNo
                   <option key={a.number} value={a.number}>{a.number} · {a.name}</option>
                 ))}
               </select>
+            </label>
+            <label className="field span-2">
+              <span>Contra account (journal)</span>
+              <select value={contraAccount} onChange={(e) => setContraAccount(e.target.value)}>
+                <option value="">— None —</option>
+                <option value="petty_cash">{contraAccounts?.pettyCash || "Petty Cash"}</option>
+                <option value="credit_card">{contraAccounts?.creditCard || "Credit Card"}</option>
+                <option value="eft">{contraAccounts?.eft || "EFT / Cheque Account"}</option>
+                {accounts.filter((a) => a.active).map((a) => (
+                  <option key={a.number} value={a.number}>{a.number} · {a.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>{analysisFieldNames?.field1 || "Analysis 1"}</span>
+              <input value={analysis1} onChange={(e) => setAnalysis1(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>{analysisFieldNames?.field2 || "Analysis 2"}</span>
+              <input value={analysis2} onChange={(e) => setAnalysis2(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>{analysisFieldNames?.field3 || "Analysis 3"}</span>
+              <input value={analysis3} onChange={(e) => setAnalysis3(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>{analysisFieldNames?.field4 || "Analysis 4"}</span>
+              <input value={analysis4} onChange={(e) => setAnalysis4(e.target.value)} />
             </label>
           </div>
 

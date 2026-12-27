@@ -491,7 +491,7 @@ export default function App() {
   );
 
   const handleManual = useCallback(
-    (values?: { supplier?: string; date?: string; amountCents?: number; transactionNumber?: string; accountNumber?: string; contraAccount?: string }) => {
+    (values?: { supplier?: string; date?: string; amountCents?: number; transactionNumber?: string; accountNumber?: string; contraAccount?: string; analysis?: { analysis1?: string; analysis2?: string; analysis3?: string; analysis4?: string } }) => {
       const id = newId();
       const now = new Date().toISOString();
       const email = userRef.current?.email ?? "local";
@@ -509,6 +509,11 @@ export default function App() {
         amountCents: values?.amountCents ?? 0,
         transactionNumber: values?.transactionNumber ?? "",
         contraAccount: values?.contraAccount ?? "",
+        contraAccountName: values?.contraAccount ?? "",
+        analysis1: values?.analysis?.analysis1 ?? "",
+        analysis2: values?.analysis?.analysis2 ?? "",
+        analysis3: values?.analysis?.analysis3 ?? "",
+        analysis4: values?.analysis?.analysis4 ?? "",
         accountNumber: account ? account.number : "",
         accountName: account ? account.name : "",
         status: "needs_review",
@@ -766,6 +771,8 @@ export default function App() {
         <VoiceEntry
           accounts={settings.accounts}
           currency={settings.currency}
+          analysisFieldNames={settings.analysisFieldNames}
+          contraAccounts={settings.contraAccounts}
           onClose={() => setVoiceOpen(false)}
           onNotify={notify}
           onSubmit={(values) => {
