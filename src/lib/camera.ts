@@ -25,6 +25,14 @@ function dataUrlToBlob(dataUrl: string): Blob {
 export async function captureWithPhoneCamera(): Promise<File | null> {
   if (!isNativeMobile()) throw new Error("Phone camera capture is available in the Android app.");
   const { Camera, CameraResultType, CameraSource } = await import("@capacitor/camera");
+  // Explicitly request camera permission on Android (Capacitor 7)
+  if (isNativeMobile()) {
+    try {
+      await Camera.requestPermissions();
+    } catch {
+      // permission already granted or handled by OS
+    }
+  }
   const photo = await Camera.getPhoto({
     quality: 90,
     allowEditing: false,

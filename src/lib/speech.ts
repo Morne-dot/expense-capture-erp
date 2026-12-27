@@ -13,6 +13,19 @@ export function isSpeechSupported(): boolean {
 /** Request microphone permission (needed on Android WebView). */
 export async function requestMicPermission(): Promise<boolean> {
   try {
+    // On Android (native), try Capacitor permissions if available
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    if (cap?.isNativePlatform?.()) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const perms = (window as any).Capacitor?.Plugins?.Permissions;
+        if (perms?.request) {
+          await perms.request({ name: "microphone" });
+        }
+      } catch {
+        // fall through to getUserMedia
+      }
+    }
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((t) => t.stop());
