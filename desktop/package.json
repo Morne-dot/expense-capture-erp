@@ -1,6 +1,6 @@
 {
   "name": "expense-capture-erp-desktop",
-  "version": "1.1.1",
+  "version": "1.1.0",
   "author": "Morne Rossouw",
   "private": true,
   "description": "Windows desktop shell for Expense Capture ERP with folder watching",
