@@ -11,13 +11,21 @@ const sourcePath = process.argv[2]
   ? path.resolve(process.argv[2])
   : path.join(root, "build", "icon.png");
 
+let source;
 if (!fs.existsSync(sourcePath)) {
-  console.error(`Icon source not found: ${sourcePath}`);
-  console.error("Save your square PNG as build/icon.png and run again.");
-  process.exit(1);
+  console.warn(`Icon source not found: ${sourcePath}. Generating a default icon.`);
+  const size = 512;
+  const png = new PNG({ width: size, height: size });
+  for (let i = 0; i < png.data.length; i += 4) {
+    png.data[i] = 0x25;
+    png.data[i + 1] = 0x63;
+    png.data[i + 2] = 0xeb;
+    png.data[i + 3] = 255;
+  }
+  source = png;
+} else {
+  source = PNG.sync.read(fs.readFileSync(sourcePath));
 }
-
-const source = PNG.sync.read(fs.readFileSync(sourcePath));
 
 function cropSquare(img) {
   const side = Math.min(img.width, img.height);
