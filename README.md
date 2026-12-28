@@ -118,3 +118,8 @@ If a pull finds a conflict, the hook stops and prints the steps. Fix the conflic
 - Duplicate file detection is exact (hash). Same supplier + date + amount is a soft warning, so a genuine second expense can still be posted.
 - Google API calls run directly from the app with the signed-in user's OAuth token. No secret key is stored in the app.
 - The original Convex-based code was not present in this workspace; this build is a complete standalone app on the same feature spec, using Google Drive and Sheets as the shared store.
+
+## Code of Conduct
+
+This project adheres to the [Contributor Covenant](CODE_OF_CONDUCT.md). By contributing, you agree to its terms.
+
