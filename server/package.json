@@ -10,5 +10,11 @@
   },
   "engines": {
     "node": ">=22.5"
+  },
+  "main": "mysql.mjs",
+  "keywords": [],
+  "license": "ISC",
+  "dependencies": {
+    "mysql2": "^3.27.0"
   }
 }

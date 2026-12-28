@@ -12,6 +12,10 @@ contextBridge.exposeInMainWorld("erpDesktop", {
   openExport: (target) => ipcRenderer.invoke("erp:open-export", target),
   showExport: (target) => ipcRenderer.invoke("erp:show-export", target),
   ackProcessed: (sourcePath) => ipcRenderer.invoke("erp:ack-processed", sourcePath),
+  getLocalIp: () => ipcRenderer.invoke("erp:get-local-ip"),
+  syncStart: () => ipcRenderer.invoke("erp:sync-start"),
+  syncStop: () => ipcRenderer.invoke("erp:sync-stop"),
+  syncStatus: () => ipcRenderer.invoke("erp:sync-status"),
   onWatchedFile: (cb) => {
     const listener = (_event, payload) => cb(payload);
     ipcRenderer.on("erp:watched-file", listener);

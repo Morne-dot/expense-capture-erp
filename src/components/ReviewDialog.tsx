@@ -230,6 +230,10 @@ export default function ReviewDialog({ mode, record, postedSlips, accounts, curr
             <div className="banner banner-warn"><AlertTriangle size={16} /><span>{record.error}</span></div>
           )}
 
+          {record.captureImageResponse && (
+            <p className="muted" style={{ margin: 0 }}>Image capture: {record.captureImageResponse === "yes" ? "Yes" : "No"}</p>
+          )}
+
           <div className="field-grid">
             <label className="field span-2">
               <span>Supplier name</span>

@@ -117,7 +117,12 @@ export default function Register({ slips, settings, onCorrect, onNotify }: Props
   async function openPdf(slip: SlipRecord, download = false) {
     try {
       const blob = (await getFile(`filed:${slip.id}`)) ?? (await getFile(`original:${slip.id}`));
-      if (!blob) throw new Error("The PDF copy is not stored on this device.");
+      if (!blob) {
+        if (slip.captureImageResponse === "no") {
+          throw new Error("No image was captured for this slip. Edit the line to attach one.");
+        }
+        throw new Error("The PDF copy is not stored on this device.");
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;

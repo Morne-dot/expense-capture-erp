@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Cloud,
@@ -18,6 +18,7 @@ import {
 import type { AppSettings, CloudConfig, ExpenseAccount, SlipRecord, AnalysisFieldNames } from "../lib/types";
 import { cloudLogin, cloudRegister } from "../lib/cloud";
 import { APP_VERSION } from "../lib/version";
+import QRCode from "qrcode";
 
 interface Props {
   settings: AppSettings;
@@ -28,6 +29,8 @@ interface Props {
   onCloudChange: (cloud: CloudConfig | undefined) => void;
   onCloudSyncNow: () => void;
   cloudStatus: { lastSyncAt: string | null; error: string | null };
+  onLanSyncNow: (config?: { host: string; port: number }, announce?: boolean) => void;
+  lanStatus: { lastSyncAt: string | null; error: string | null };
 }
 
 const CURRENCIES = ["ZAR", "USD", "EUR", "GBP", "KES", "NGN", "GHS", "AUD", "CAD", "INR"];
@@ -41,6 +44,8 @@ export default function Settings({
   onCloudChange,
   onCloudSyncNow,
   cloudStatus,
+  onLanSyncNow,
+  lanStatus,
 }: Props) {
   const [newNumber, setNewNumber] = useState("");
   const [newName, setNewName] = useState("");
@@ -51,6 +56,10 @@ export default function Settings({
   const [contraCard, setContraCard] = useState(settings.contraAccounts?.creditCard ?? "Credit Card");
   const [contraEft, setContraEft] = useState(settings.contraAccounts?.eft ?? "EFT / Cheque Account");
   const [folderBusy, setFolderBusy] = useState<string | null>(null);
+  const [localIp, setLocalIp] = useState<{ ip: string; port: number } | null>(null);
+  const [lanHost, setLanHost] = useState(settings.lanSync?.host ?? "");
+  const [lanPort, setLanPort] = useState(String(settings.lanSync?.port ?? 47824));
+  const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [cloudUrl, setCloudUrl] = useState(settings.cloud?.url || "");
   const [cloudEmail, setCloudEmail] = useState(settings.cloud?.email || "");
   const [cloudName, setCloudName] = useState(settings.cloud?.name || "");
@@ -58,6 +67,22 @@ export default function Settings({
   const [cloudBusy, setCloudBusy] = useState<string | null>(null);
   const cloudConnected = Boolean(settings.cloud?.url && settings.cloud?.token);
   const bridge = window.erpDesktop;
+
+  useEffect(() => {
+    if (!bridge?.getLocalIp) return;
+    void bridge.getLocalIp().then((res: { ok?: boolean; ip?: string; port?: number }) => {
+      if (res?.ok && res.ip) setLocalIp({ ip: res.ip, port: res.port ?? 47824 });
+    }).catch(() => undefined);
+  }, [bridge]);
+
+  useEffect(() => {
+    if (!localIp || !qrCanvasRef.current) return;
+    const canvas = qrCanvasRef.current;
+    const url = `http://${localIp.ip}:${localIp.port}`;
+    void QRCode.toCanvas(canvas, url, { width: 180, margin: 2 }).catch((err: unknown) => {
+      console.error("QR code error:", err);
+    });
+  }, [localIp]);
   const posted = slips.filter((s) => s.status === "posted");
   const filedCount = posted.filter((s) => s.filedFileName).length;
 
@@ -423,7 +448,123 @@ export default function Settings({
         </div>
       </section>
 
-              <p className="foot-note">Expense Capture ERP v{APP_VERSION} · Copyright Morné Rossouw @ Omni-Tech 2026</p>
+
+      {bridge && (
+        <section className="card settings-card">
+          <div className="card-head">
+            <div>
+              <h2>LAN sync (PC to phone)</h2>
+              <p className="muted">Scan this QR code with your phone to auto-configure the local sync link.</p>
+            </div>
+          </div>
+          {localIp ? (
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+              <canvas ref={qrCanvasRef} />
+              <p className="hint">http://{localIp.ip}:{localIp.port}</p>
+              <button className="btn btn-ghost btn-sm" onClick={() => navigator.clipboard.writeText(`http://${localIp.ip}:${localIp.port}`)}>
+                Copy link
+              </button>
+              <button className="btn btn-primary btn-sm" onClick={() => onLanSyncNow(undefined, true)}>Sync now (LAN)</button>
+              <p className="hint">Last LAN sync: {lanStatus.lastSyncAt ? new Date(lanStatus.lastSyncAt).toLocaleString() : "Not synced yet"}</p>
+              {lanStatus.error ? (
+                <div className="banner banner-warn">
+                  <AlertTriangle size={16} />
+                  <span>LAN sync error: {lanStatus.error}</span>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <p className="hint">Could not detect the PC IP address. Enter the IP manually on the phone.</p>
+          )}
+        </section>
+      )}
+
+      {!bridge && (
+        <section className="card settings-card">
+          <div className="card-head">
+            <div>
+              <h2>LAN sync (phone to PC)</h2>
+              <p className="muted">Enter your Windows PC IP address to sync slips over the local network.</p>
+            </div>
+          </div>
+          <div className="field-grid two">
+            <label className="field">
+              <span>PC IP address</span>
+              <input value={lanHost} onChange={(e) => setLanHost(e.target.value)} placeholder="192.168.1.10" />
+            </label>
+            <label className="field">
+              <span>Port</span>
+              <input value={lanPort} onChange={(e) => setLanPort(e.target.value)} type="number" placeholder="47824" />
+            </label>
+          </div>
+          <div className="button-row">
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                const host = lanHost.trim();
+                const port = Number(lanPort) || 47824;
+                if (!host) {
+                  onNotify("Enter the Windows PC IP address.", "error");
+                  return;
+                }
+                onUpdateSettings({ lanSync: { host, port } });
+                onLanSyncNow({ host, port }, true);
+              }}
+            >
+              Sync now (LAN)
+            </button>
+          </div>
+          <p className="hint">Last LAN sync: {lanStatus.lastSyncAt ? new Date(lanStatus.lastSyncAt).toLocaleString() : "Not synced yet"}</p>
+          {lanStatus.error ? (
+            <div className="banner banner-warn">
+              <AlertTriangle size={16} />
+              <span>LAN sync error: {lanStatus.error}</span>
+            </div>
+          ) : null}
+          <p className="hint">Make sure the Windows desktop app is running and listening on port 47824.</p>
+        </section>
+      )}
+
+              <section className="card settings-card">
+          <div className="card-head">
+            <div>
+              <h2>Settings backup</h2>
+              <p className="muted">Export your accounts and preferences to a file, or import them on another device.</p>
+            </div>
+          </div>
+          <div className="button-row">
+            <button className="btn btn-ghost btn-sm" onClick={() => {
+              const blob = new Blob([JSON.stringify(settings, null, 2)], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = "expense-settings.json";
+              a.click();
+              URL.revokeObjectURL(url);
+            }}>Export settings</button>
+            <label className="btn btn-ghost btn-sm" style={{ cursor: "pointer" }}>
+              Import settings
+              <input type="file" accept="application/json" style={{ display: "none" }} onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                  try {
+                    const parsed = JSON.parse(String(reader.result || "{}"));
+                    onUpdateSettings(parsed);
+                    onNotify("Settings imported.", "success");
+                  } catch {
+                    onNotify("Could not read the settings file.", "error");
+                  }
+                };
+                reader.readAsText(file);
+                if (e.target) e.target.value = "";
+              }} />
+            </label>
+          </div>
+        </section>
+
+        <p className="foot-note">Expense Capture ERP v{APP_VERSION} · Copyright Morné Rossouw @ Omni-Tech 2026</p>
     </div>
   );
 }

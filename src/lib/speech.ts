@@ -13,11 +13,9 @@ export function isSpeechSupported(): boolean {
 /** Request microphone permission (needed on Android WebView). */
 export async function requestMicPermission(): Promise<boolean> {
   try {
-    // On Android (native), try Capacitor permissions if available
     const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
     if (cap?.isNativePlatform?.()) {
       try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const perms = (window as any).Capacitor?.Plugins?.Permissions;
         if (perms?.request) {
           await perms.request({ name: "microphone" });
@@ -31,7 +29,7 @@ export async function requestMicPermission(): Promise<boolean> {
       stream.getTracks().forEach((t) => t.stop());
       return true;
     }
-    return true; // assume granted on desktop
+    return true;
   } catch {
     return false;
   }
@@ -53,6 +51,7 @@ export function listenOnce(lang = "en-ZA", timeoutMs = 12000): Promise<string> {
     rec.continuous = false;
 
     let settled = false;
+    let gotResult = false;
     const finish = (value: string | null, err?: Error) => {
       if (settled) return;
       settled = true;
@@ -69,6 +68,7 @@ export function listenOnce(lang = "en-ZA", timeoutMs = 12000): Promise<string> {
     const timer = window.setTimeout(() => finish(null, new Error("Listening timed out.")), timeoutMs);
 
     rec.onresult = (e: any) => {
+      gotResult = true;
       const transcript = e?.results?.[0]?.[0]?.transcript ?? "";
       finish(transcript);
     };
@@ -77,20 +77,13 @@ export function listenOnce(lang = "en-ZA", timeoutMs = 12000): Promise<string> {
       if (code === "not-allowed" || code === "service-not-allowed") {
         finish(null, new Error("Microphone permission denied. Please allow microphone access in your browser or device settings."));
       } else if (code === "network") {
-        if (!navigator.onLine) {
-          // Tier 2: no internet — try local minimal model
-          attemptLocalModel().then((text) => finish(text)).catch(() => finish(null, new Error("No internet connection and no local model available. Type your sentence instead.")));
-        } else {
-          // Tier 2: internet available but network error — try local model as fallback
-          attemptLocalModel().then((text) => finish(text)).catch(() => finish(null, new Error("Network error: speech recognition needs an internet connection. Type your sentence instead.")));
-        }
+        attemptLocalModel().then((text) => finish(text)).catch(() => finish(null, new Error("Network error: speech recognition needs an internet connection. Type your sentence instead.")));
       } else {
         finish(null, new Error(code));
       }
     };
     rec.onend = () => {
-      // If no result arrived, resolve with empty string.
-      finish("");
+      if (!gotResult) finish("");
     };
 
     try {
@@ -101,15 +94,51 @@ export function listenOnce(lang = "en-ZA", timeoutMs = 12000): Promise<string> {
   });
 }
 
-/** Tier 2: Attempt a local minimal-model ASR. Returns transcript or throws. */
+/**
+ * Tier 2: Local ASR using @xenova/transformers Whisper model.
+ * Captures a short audio clip from the microphone using MediaRecorder,
+ * then transcribes it with the Whisper tiny English model.
+ * Returns the transcript text, or throws if the model fails to load.
+ */
 async function attemptLocalModel(): Promise<string> {
-  // Placeholder for a WASM-based local ASR (e.g. Vosk tiny model ~5-10MB).
-  // To enable: install vosk-browser, load the model, and run inference here.
-  // For now, reject so callers fall through to Tier 3 (manual text entry).
-  throw new Error("Local model not yet configured.");
-}
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error("No microphone access. Type your sentence instead.");
+  }
 
-/** Tier 3: Manual text entry is always available via the textarea in VoiceEntry. */
-export function isOffline(): boolean {
-  return typeof navigator !== "undefined" && !navigator.onLine;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+  // Record a short audio clip (up to 5 seconds).
+  const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
+  const recorder = new MediaRecorder(stream, { mimeType });
+  const chunks: Blob[] = [];
+
+  return new Promise<string>((resolve, reject) => {
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+    recorder.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      try {
+        const blob = new Blob(chunks, { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const { pipeline } = await import("@xenova/transformers");
+        const transcriber = await pipeline("automatic-speech-recognition", "Xenova/whisper-tiny.en");
+        const output = await transcriber(url);
+        URL.revokeObjectURL(url);
+        const text = Array.isArray(output) ? (output[0] as { text?: string })?.text : (output as { text?: string })?.text;
+        resolve(text ?? "");
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error("Local model failed. Type your sentence instead."));
+      }
+    };
+    recorder.onerror = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      reject(new Error("Recording failed. Type your sentence instead."));
+    };
+
+    recorder.start();
+    window.setTimeout(() => {
+      if (recorder.state === "recording") recorder.stop();
+    }, 5000);
+  });
 }

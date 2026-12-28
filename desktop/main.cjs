@@ -4,6 +4,10 @@ const http = require("http");
 const path = require("path");
 const chokidar = require("chokidar");
 
+// SQLite sync (Node 22.5+ built-in module)
+let DatabaseSync;
+try { DatabaseSync = require("node:sqlite").DatabaseSync; } catch { DatabaseSync = null; }
+
 const SUPPORTED = /\.(pdf|png|jpe?g|webp|bmp|tiff?)$/i;
 
 // Fixed local origin so Google OAuth can authorise it once:
@@ -60,6 +64,166 @@ function saveSettings() {
 
 function safeArchiveName(name) {
   return path.basename(String(name || "receipt.pdf")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+}
+
+// SQLite sync database (Node 22.5+ built-in)
+let db = null;
+if (DatabaseSync) {
+  const DATA_DIR = path.join(app.getPath("userData"), "sync-data");
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  db = new DatabaseSync(path.join(DATA_DIR, "erp.db"));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS slips (
+      user_id    TEXT NOT NULL,
+      id         TEXT NOT NULL,
+      json       TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted    INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS files (
+      user_id    TEXT NOT NULL,
+      key        TEXT NOT NULL,
+      mime       TEXT NOT NULL,
+      data       TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted    INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, key)
+    );
+  `);
+}
+
+function getSyncRows(since) {
+  if (!db) return [];
+  const sixMonthsAgo = new Date();
+  sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+  const cutoff = since && since > sixMonthsAgo.toISOString() ? since : sixMonthsAgo.toISOString();
+  const stmt = db.prepare("SELECT json FROM slips WHERE user_id = ? AND deleted = 0 AND updated_at >= ? ORDER BY updated_at DESC");
+  const rows = stmt.all("local", cutoff);
+  return rows.map((r) => JSON.parse(r.json));
+}
+
+function upsertSyncRow(slip) {
+  if (!db) return;
+  const updatedAt = slip.updatedAt || new Date().toISOString();
+  const json = JSON.stringify(slip);
+  const stmt = db.prepare(
+    "INSERT INTO slips (user_id, id, json, updated_at, deleted) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at, deleted = excluded.deleted"
+  );
+  stmt.run("local", slip.id, json, updatedAt, 0);
+}
+
+function deleteSyncRow(id) {
+  if (!db) return;
+  db.prepare("UPDATE slips SET deleted = 1 WHERE user_id = ? AND id = ?").run("local", id);
+}
+
+function getDeletedSyncRows() {
+  if (!db) return [];
+  const rows = db.prepare("SELECT id, updated_at FROM slips WHERE user_id = ? AND deleted = 1").all("local");
+  return rows.map((r) => ({ id: r.id, updatedAt: r.updated_at }));
+}
+
+function upsertSyncFile(file) {
+  if (!db || !file || typeof file.key !== "string") return;
+  const updatedAt = new Date().toISOString();
+  const stmt = db.prepare(
+    "INSERT INTO files (user_id, key, mime, data, updated_at, deleted) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at, deleted = excluded.deleted"
+  );
+  stmt.run("local", file.key, file.mime || "application/octet-stream", file.data || "", updatedAt, 0);
+}
+
+function getSyncFiles(since) {
+  if (!db) return [];
+  const sixMonthsAgo = new Date();
+  sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+  const cutoff = since && since > sixMonthsAgo.toISOString() ? since : sixMonthsAgo.toISOString();
+  const rows = db.prepare("SELECT key, mime, data, updated_at FROM files WHERE user_id = ? AND deleted = 0 AND updated_at >= ?").all("local", cutoff);
+  return rows.map((r) => ({ key: r.key, mime: r.mime, data: r.data, updatedAt: r.updated_at }));
+}
+
+function deleteSyncFile(key) {
+  if (!db) return;
+  db.prepare("UPDATE files SET deleted = 1 WHERE user_id = ? AND key = ?").run("local", key);
+}
+
+// Sync HTTP server on LAN
+const SYNC_PORT = 47824;
+let syncServer = null;
+
+function startSyncServer() {
+  if (!db) return;
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    const pathname = decodeURIComponent(url.pathname);
+
+    if (req.method === "GET" && pathname === "/api/sync-health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, name: "expense-sync", time: new Date().toISOString() }));
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/api/sync-receive") {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        try {
+          const data = JSON.parse(body);
+          const slips = Array.isArray(data.slips) ? data.slips : [];
+          const tombstones = Array.isArray(data.tombstones) ? data.tombstones : [];
+          const files = Array.isArray(data.files) ? data.files : [];
+          let received = 0;
+          for (const slip of slips) {
+            if (slip && typeof slip.id === "string") {
+              // Cross-device duplicate check by file hash.
+              if (slip.fileHash) {
+                const existing = db.prepare("SELECT id FROM slips WHERE user_id = ? AND json LIKE ?").all("local", `%\"fileHash\":\"${slip.fileHash}\"%`);
+                if (existing.some((r) => r.id !== slip.id)) continue;
+              }
+              upsertSyncRow(slip); received++;
+            }
+          }
+          let deleted = 0;
+          for (const tomb of tombstones) {
+            if (tomb && typeof tomb.id === "string") { deleteSyncRow(tomb.id); deleted++; }
+          }
+          let filesReceived = 0;
+          for (const file of files) {
+            if (file && typeof file.key === "string") { upsertSyncFile(file); filesReceived++; }
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, received, deleted, filesReceived }));
+        } catch (err) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "Bad request" }));
+        }
+      });
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/sync-send") {
+      const since = url.searchParams.get("since") || null;
+      const slips = getSyncRows(since);
+      const tombstones = getDeletedSyncRows();
+      const files = getSyncFiles(since);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, slips, tombstones, files, count: slips.length }));
+      return;
+    }
+
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: false, error: "Not found" }));
+  });
+  server.on("error", (err) => { console.error("Sync server error:", err); });
+  server.listen(SYNC_PORT, "0.0.0.0", () => {
+    console.log(`Sync server on http://0.0.0.0:${SYNC_PORT}`);
+    syncServer = server;
+  });
+}
+
+function stopSyncServer() {
+  if (syncServer) { syncServer.close(); syncServer = null; }
 }
 
 function sendWatchedFile(filePath) {
@@ -284,6 +448,33 @@ app.whenReady().then(async () => {
     return { ...settings };
   });
 
+  ipcMain.handle("erp:sync-start", () => {
+    startSyncServer();
+    return { ok: true, port: SYNC_PORT };
+  });
+
+  ipcMain.handle("erp:sync-stop", () => {
+    stopSyncServer();
+    return { ok: true };
+  });
+
+  ipcMain.handle("erp:sync-status", () => {
+    return { ok: true, port: SYNC_PORT, dbAvailable: !!db };
+  });
+
+  ipcMain.handle("erp:get-local-ip", () => {
+    const os = require("os");
+    const nets = os.networkInterfaces();
+    for (const name of Object.keys(nets)) {
+      for (const net of nets[name] || []) {
+        if (net.family === "IPv4" && !net.internal) {
+          return { ok: true, ip: net.address, port: SYNC_PORT };
+        }
+      }
+    }
+    return { ok: false, error: "No LAN IP found" };
+  });
+
   ipcMain.handle("erp:save-filed", async (_event, fileName, bytes) => {
     try {
       if (!settings.archiveDir) return { ok: false, error: "Choose a PDF archive folder in Settings." };
@@ -350,6 +541,9 @@ app.whenReady().then(async () => {
     }
   });
 
+  // Start the LAN sync server so Android can connect.
+  startSyncServer();
+
   const devUrl = process.env.ERP_DEV_URL;
   if (devUrl) {
     if (gotLock) createWindow();
@@ -392,4 +586,5 @@ app.on("will-quit", () => {
     localServer.close();
     localServer = null;
   }
+  stopSyncServer();
 });

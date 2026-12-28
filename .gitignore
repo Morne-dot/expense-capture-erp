@@ -12,4 +12,7 @@ android/.idea/
 *.log
 /freebuff-sites-build/
 server/data/
+server/node_modules/
+server/package-lock.json
 
+.vercel

@@ -22,6 +22,7 @@ import { deleteFile, getFile, putFile } from "./lib/idb";
 import { isNativeMobile } from "./lib/camera";
 import { storageGet, storageRemove, storageSet } from "./lib/safeStorage";
 import { allFileKeys, mergeTombstones, syncNow } from "./lib/cloud";
+import { lanSyncFull } from "./lib/lanSync";
 import SignIn from "./components/SignIn";
 import Inbox from "./components/Inbox";
 import Register from "./components/Register";
@@ -38,7 +39,13 @@ interface CloudStatus {
   error: string | null;
 }
 
+interface LanStatus {
+  lastSyncAt: string | null;
+  error: string | null;
+}
+
 const DEFAULT_CLOUD_STATUS: CloudStatus = { lastSyncAt: null, lastPushAt: null, error: null };
+const DEFAULT_LAN_STATUS: LanStatus = { lastSyncAt: null, error: null };
 
 const LS = {
   slips: "erp.slips.v1",
@@ -46,6 +53,7 @@ const LS = {
   user: "erp.user.v1",
   tombstones: "erp.tombstones.v1",
   cloudStatus: "erp.cloudStatus.v1",
+  lanStatus: "erp.lanStatus.v1",
 };
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -98,10 +106,17 @@ export default function App() {
     ...DEFAULT_CLOUD_STATUS,
     ...loadJson<Partial<CloudStatus>>(LS.cloudStatus, {}),
   }));
+  const [lanStatus, setLanStatus] = useState<LanStatus>(() => ({
+    ...DEFAULT_LAN_STATUS,
+    ...loadJson<Partial<LanStatus>>(LS.lanStatus, {}),
+  }));
   const [tab, setTab] = useState<Tab>("inbox");
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [activeReviewId, setActiveReviewId] = useState<string | null>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [imagePrompt, setImagePrompt] = useState<{ kind: "manual" } | { kind: "voice"; values: any } | null>(null);
+  const [attachTargetId, setAttachTargetId] = useState<string | null>(null);
+  const attachInputRef = useRef<HTMLInputElement | null>(null);
   const [correctingId, setCorrectingId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -110,7 +125,11 @@ export default function App() {
   const userRef = useRef(user);
   const tombstonesRef = useRef(tombstones);
   const cloudStatusRef = useRef(cloudStatus);
+  const lanStatusRef = useRef(lanStatus);
   const syncingRef = useRef(false);
+  const lanSyncingRef = useRef(false);
+  const lanRetryTimerRef = useRef<number | null>(null);
+  const lanRetryAttemptRef = useRef(0);
 
   useEffect(() => {
     userRef.current = user;
@@ -131,6 +150,10 @@ export default function App() {
     cloudStatusRef.current = cloudStatus;
     storageSet(LS.cloudStatus, JSON.stringify(cloudStatus));
   }, [cloudStatus]);
+  useEffect(() => {
+    lanStatusRef.current = lanStatus;
+    storageSet(LS.lanStatus, JSON.stringify(lanStatus));
+  }, [lanStatus]);
 
   const setTombstones = useCallback((updater: (prev: Tombstone[]) => Tombstone[]) => {
     const next = updater(tombstonesRef.current);
@@ -396,6 +419,7 @@ export default function App() {
           analysis4: values.analysis4?.trim() || "",
           contraAccount: values.contraAccount || "",
           contraAccountName: values.contraAccount === "petty_cash" ? "Petty Cash" : values.contraAccount === "credit_card" ? "Credit Card" : values.contraAccount === "eft" ? "EFT / Cheque Account" : "",
+          audit: `Posted ${new Date().toISOString()} by ${userRef.current?.email ?? "local"}`,
         };
         if (original) {
           const fileName = filedFileName({ date: values.date, supplier, reference: id });
@@ -466,6 +490,8 @@ export default function App() {
         accountNumber: account.number,
         accountName: account.name,
         contraAccount: values.contraAccount || "",
+        contraAccountName: values.contraAccount === "petty_cash" ? "Petty Cash" : values.contraAccount === "credit_card" ? "Credit Card" : values.contraAccount === "eft" ? "EFT / Cheque Account" : "",
+        audit: `Corrected ${new Date().toISOString()} by ${userRef.current?.email ?? "local"}`,
       });
       setCorrectingId(null);
       notify("Line corrected.", "success");
@@ -491,7 +517,7 @@ export default function App() {
   );
 
   const handleManual = useCallback(
-    (values?: { supplier?: string; date?: string; amountCents?: number; transactionNumber?: string; accountNumber?: string; contraAccount?: string; analysis?: { analysis1?: string; analysis2?: string; analysis3?: string; analysis4?: string } }) => {
+    (values?: { supplier?: string; date?: string; amountCents?: number; transactionNumber?: string; accountNumber?: string; contraAccount?: string; analysis?: { analysis1?: string; analysis2?: string; analysis3?: string; analysis4?: string } }, captureImageResponse?: "yes" | "no") => {
       const id = newId();
       const now = new Date().toISOString();
       const email = userRef.current?.email ?? "local";
@@ -509,7 +535,7 @@ export default function App() {
         amountCents: values?.amountCents ?? 0,
         transactionNumber: values?.transactionNumber ?? "",
         contraAccount: values?.contraAccount ?? "",
-        contraAccountName: values?.contraAccount ?? "",
+        contraAccountName: values?.contraAccount === "petty_cash" ? "Petty Cash" : values?.contraAccount === "credit_card" ? "Credit Card" : values?.contraAccount === "eft" ? "EFT / Cheque Account" : values?.contraAccount ?? "",
         analysis1: values?.analysis?.analysis1 ?? "",
         analysis2: values?.analysis?.analysis2 ?? "",
         analysis3: values?.analysis?.analysis3 ?? "",
@@ -522,11 +548,13 @@ export default function App() {
         source: window.erpDesktop ? "desktop" : isNativeMobile() ? "android" : "web",
         watchSourcePath: null,
         updatedAt: now,
+        captureImageResponse,
       };
       setSlips((prev) => [record, ...prev]);
       setTab("inbox");
       setActiveReviewId(id);
       notify("Manual entry created. Attach a photo of the slip for filing.", "info");
+      return id;
     },
     [notify, setSlips],
   );
@@ -534,14 +562,66 @@ export default function App() {
   const handleAttachFile = useCallback(
     async (id: string, file: File) => {
       try {
+        const data = await file.arrayBuffer();
+        const hash = await sha256Hex(data);
         await putFile(`original:${id}`, file);
-        updateSlip(id, { fileName: file.name, contentType: file.type || "image/jpeg" });
+        const slip = slipsRef.current.find((s) => s.id === id);
+        // If the slip is already posted, restamp the PDF so the filed copy reflects the new image.
+        if (slip && slip.status === "posted") {
+          const account = findAccount(settingsRef.current.accounts, slip.accountNumber);
+          if (account) {
+            const stamped = await createStampedPdf(file, file.type || "image/jpeg", {
+              supplier: slip.supplier,
+              date: slip.date,
+              amountCents: slip.amountCents,
+              accountNumber: account.number,
+              currency: settingsRef.current.currency,
+              reference: id,
+              transactionNumber: slip.transactionNumber,
+              processedOn: slip.processedOn ?? todayIso(),
+            });
+            const fileName = filedFileName({ date: slip.date, supplier: slip.supplier, reference: id });
+            await putFile(`filed:${id}`, stamped);
+            const bridge = window.erpDesktop;
+            if (bridge) {
+              try {
+                const bytes = await stamped.arrayBuffer();
+                const res = await bridge.saveFiled(fileName, bytes);
+                if (!res.ok) throw new Error(res.error ?? "Could not save the PDF to the archive folder.");
+              } catch (err) {
+                notify(err instanceof Error ? err.message : "Could not file the PDF on this PC.", "error");
+              }
+            }
+            updateSlip(id, { fileName: file.name, contentType: file.type || "image/jpeg", fileHash: hash, filedFileName: fileName });
+          } else {
+            updateSlip(id, { fileName: file.name, contentType: file.type || "image/jpeg", fileHash: hash });
+          }
+        } else {
+          updateSlip(id, { fileName: file.name, contentType: file.type || "image/jpeg", fileHash: hash });
+        }
         notify("Photo attached for filing.", "success");
       } catch {
         notify("Could not attach the photo.", "error");
       }
     },
     [notify, updateSlip],
+  );
+
+  const handleImagePromptAnswer = useCallback(
+    (answer: "yes" | "no") => {
+      const prompt = imagePrompt;
+      setImagePrompt(null);
+      const id =
+        prompt?.kind === "voice"
+          ? handleManual(prompt.values, answer)
+          : handleManual(undefined, answer);
+      notify(`Image capture: ${answer === "yes" ? "Yes" : "No"}.`, "info");
+      if (answer === "yes") {
+        setAttachTargetId(id);
+        window.setTimeout(() => attachInputRef.current?.click(), 50);
+      }
+    },
+    [imagePrompt, handleManual, notify],
   );
 
   const handleSignOut = useCallback(() => {
@@ -605,6 +685,101 @@ export default function App() {
     [notify, setSlips, setTombstones],
   );
 
+  const runLanSync = useCallback(
+    async (announce = false, override?: { host: string; port: number }) => {
+      if (window.erpDesktop) {
+        if (announce) notify("This device is the LAN sync server. Use a phone or web client to sync.", "info");
+        return;
+      }
+      let cfg = override ?? settingsRef.current.lanSync;
+      if (override) {
+        settingsRef.current = { ...settingsRef.current, lanSync: override };
+      }
+      if (!cfg?.host) {
+        const msg = "Set the Windows PC host and port in Settings first.";
+        setLanStatus((prev) => ({ ...prev, error: msg }));
+        if (announce) notify(msg, "error");
+        return;
+      }
+      if (lanSyncingRef.current) return;
+      lanSyncingRef.current = true;
+      try {
+        // Gather local files to send.
+        const fileKeys = allFileKeys(slipsRef.current);
+        const localFiles: { key: string; mime: string; data: string }[] = [];
+        for (const key of fileKeys) {
+          const blob = await getFile(key);
+          if (!blob) continue;
+          const buf = await blob.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = "";
+          for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+          localFiles.push({ key, mime: blob.type || "application/octet-stream", data: btoa(binary) });
+        }
+        const outcome = await lanSyncFull(
+          { host: cfg.host, port: cfg.port || 47824 },
+          slipsRef.current,
+          tombstonesRef.current,
+          lanStatusRef.current.lastSyncAt,
+          localFiles,
+        );
+        if (!outcome.ok) {
+          setLanStatus((prev) => ({ ...prev, error: outcome.error ?? "LAN sync failed." }));
+          if (announce) notify(outcome.error ?? "LAN sync failed.", "error");
+          // Retry with backoff.
+          scheduleLanRetry();
+          return;
+        }
+        const tombstoneIds = new Set(outcome.receivedTombstones.map((t) => t.id));
+        // Replace local slips with server copy (clears sent slips).
+        const received = outcome.received.filter((s) => !tombstoneIds.has(s.id));
+        if (received.length === 0 && slipsRef.current.length > 0) {
+          if (announce) notify("Server returned no slips; local data kept.", "warning");
+        } else {
+          setSlips(() => received);
+        }
+        // Write received files to local store.
+        for (const f of outcome.receivedFiles) {
+          try {
+            const bin = atob(f.data);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const blob = new Blob([bytes], { type: f.mime || "application/octet-stream" });
+            await putFile(f.key, blob);
+          } catch {
+            // ignore file write errors
+          }
+        }
+        setTombstones((prev) => mergeTombstones(prev, outcome.receivedTombstones));
+        setLanStatus({ lastSyncAt: outcome.newLastSyncAt, error: null });
+        lanRetryAttemptRef.current = 0;
+        if (announce) {
+          notify(`LAN sync done. ${outcome.sent} sent, ${outcome.received.length} received.`, "success");
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "LAN sync failed.";
+        setLanStatus((prev) => ({ ...prev, error: message }));
+        if (announce) notify(message, "error");
+        scheduleLanRetry();
+      } finally {
+        lanSyncingRef.current = false;
+      }
+    },
+    [notify, setSlips, setTombstones],
+  );
+
+  const scheduleLanRetry = useCallback(() => {
+    if (lanRetryTimerRef.current) window.clearTimeout(lanRetryTimerRef.current);
+    const attempt = lanRetryAttemptRef.current;
+    if (attempt >= 3) {
+      lanRetryAttemptRef.current = 0;
+      return;
+    }
+    const delay = 5000 * Math.pow(2, attempt);
+    lanRetryAttemptRef.current = attempt + 1;
+    lanRetryTimerRef.current = window.setTimeout(() => void runLanSync(false), delay);
+  }, [runLanSync]);
+
   useEffect(() => {
     const cloud = settings.cloud;
     if (!cloud?.url || !cloud?.token) return;
@@ -612,6 +787,14 @@ export default function App() {
     const timer = window.setInterval(() => void runCloudSync(false), 3000);
     return () => window.clearInterval(timer);
   }, [settings.cloud?.url, settings.cloud?.token, runCloudSync]);
+
+  useEffect(() => {
+    const cfg = settings.lanSync;
+    if (!cfg?.host || window.erpDesktop) return;
+    void runLanSync(false);
+    const timer = window.setInterval(() => void runLanSync(false), 10000);
+    return () => window.clearInterval(timer);
+  }, [settings.lanSync?.host, settings.lanSync?.port, runLanSync]);
 
   const handleCloudChange = useCallback((cloud: CloudConfig | undefined) => {
     const prev = settingsRef.current.cloud;
@@ -716,7 +899,7 @@ export default function App() {
             nativeMobile={isNativeMobile()}
             onFiles={(files) => processFiles(files, window.erpDesktop ? "desktop" : isNativeMobile() ? "android" : "web")}
             onCameraFiles={(files) => processFiles(files, isNativeMobile() ? "android" : "web")}
-            onManual={() => void handleManual()}
+            onManual={() => setImagePrompt({ kind: "manual" })}
             onVoice={() => setVoiceOpen(true)}
             onReview={(id) => setActiveReviewId(id)}
             onDiscard={handleDiscard}
@@ -743,6 +926,8 @@ export default function App() {
             onCloudChange={handleCloudChange}
             onCloudSyncNow={() => void runCloudSync(true)}
             cloudStatus={cloudStatus}
+            onLanSyncNow={(config, announce) => void runLanSync(announce ?? true, config)}
+            lanStatus={lanStatus}
           />
         )}
       </main>
@@ -777,7 +962,7 @@ export default function App() {
           onNotify={notify}
           onSubmit={(values) => {
             setVoiceOpen(false);
-            handleManual(values);
+            setImagePrompt({ kind: "voice", values });
           }}
         />
       )}
@@ -797,6 +982,32 @@ export default function App() {
           onAttachFile={handleAttachFile}
         />
       )}
+
+      {imagePrompt && (
+        <div className="modal-overlay" role="presentation" style={{ zIndex: 100 }} onMouseDown={(e) => { if (e.target === e.currentTarget) setImagePrompt(null); }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label="Capture image prompt">
+            <h2>Would you like to capture an image of the slip?</h2>
+            <p className="muted">Choose Yes to attach a photo for filing, or No to skip.</p>
+            <div className="modal-actions" style={{ justifyContent: "flex-end" }}>
+              <button type="button" className="btn btn-ghost" onClick={() => handleImagePromptAnswer("no")}>No</button>
+              <button type="button" className="btn btn-primary" onClick={() => handleImagePromptAnswer("yes")}>Yes</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <input
+        ref={attachInputRef}
+        type="file"
+        accept="image/*,application/pdf"
+        className="hidden-input"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file && attachTargetId) void handleAttachFile(attachTargetId, file);
+          setAttachTargetId(null);
+          if (attachInputRef.current) attachInputRef.current.value = "";
+        }}
+      />
 
       <Toasts toasts={toasts} onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))} />
     </div>

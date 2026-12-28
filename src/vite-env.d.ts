@@ -25,6 +25,10 @@ interface DesktopBridge {
   openExport(target: string): Promise<{ ok: boolean; error?: string }>;
   showExport(target: string): Promise<void>;
   ackProcessed(sourcePath: string | null): Promise<void>;
+  getLocalIp(): Promise<{ ok: boolean; ip?: string; port?: number; error?: string }>;
+  syncStart(): Promise<{ ok: boolean; port?: number }>;
+  syncStop(): Promise<{ ok: boolean }>;
+  syncStatus(): Promise<{ ok: boolean; port?: number; dbAvailable?: boolean }>;
   onWatchedFile(cb: (payload: { fileName: string; base64: string; sourcePath: string }) => void): () => void;
   onOpenFile(cb: (payload: { fileName: string; base64: string }) => void): () => void;
 }

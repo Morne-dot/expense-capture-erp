@@ -46,6 +46,10 @@ export interface SlipRecord {
   analysis2?: string;
   analysis3?: string;
   analysis4?: string;
+  // Answer to the "capture an image of the slip?" prompt during manual/voice capture.
+  captureImageResponse?: "yes" | "no";
+  // Last audit note for this slip.
+  audit?: string;
 }
 
 export interface Tombstone {
@@ -80,6 +84,7 @@ export interface AppSettings {
   watchDir?: string;
   archiveDir?: string;
   cloud?: CloudConfig;
+  lanSync?: { host: string; port: number };
   analysisFieldNames?: AnalysisFieldNames;
   contraAccounts?: { pettyCash: string; creditCard: string; eft: string };
 }
