@@ -15,14 +15,16 @@ Last updated: 2026-12-28
 - GitHub Actions workflow to build Android APK and Windows EXE on GitHub runners.
 - Signing wired into workflow (Android keystore + Windows .pfx via secrets).
 - GitHub issue tracking with status labels (new / in-progress / done).
+- Both Android APK and Windows EXE builds passing (run 52381620631): signed and uploaded as artifacts.
+- Privacy Policy template and Terms & Conditions guidance prepared for SignPath application.
+- CODE_SIGNING_POLICY.md template prepared for SignPath application.
 
 ## In Progress
-- #2 Signing: user creating keystore and certificate; workflow runs signed build when secrets exist.
 - #4 Runtime verification of LAN sync HTTPS and token auth on real devices.
 - MySQL cloud sync (issue #1): link DB to private SQL host.
+- SignPath application submitted; awaiting approval.
 
 ## To Do
-- Run `eb`/`ec` builds and verify on real devices (Android APK, Windows EXE).
 - Test offline Whisper on a real microphone.
 - Test Android background sync on a phone.
 - Whitelist IP / enable remote access on MySQL host.
