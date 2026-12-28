@@ -9,7 +9,7 @@ Application page: https://signpath.org/apply
 | **Project Name** | `Expense Capture ERP` |
 | **Repository URL** | `https://github.com/Morne-dot/expense-capture-erp` (must be public) |
 | **Homepage URL** | `https://github.com/Morne-dot/expense-capture-erp` |
-| **Download / Release URL** | `https://github.com/Morne-dot/expense-capture-erp/releases` |
+| **Download / Release URL** | `https://github.com/Morne-dot/expense-capture-erp/releases/tag/v0.1.0-unsigned` |
 | **Privacy Policy URL** | `https://github.com/Morne-dot/expense-capture-erp/blob/main/PRIVACY.md` |
 | **Tagline** | `Windows .exe + Android .apk expense slip capture with OCR, LAN sync, Excel export` |
 | **Description** | Expense capture ERP app with OCR (tesseract.js), voice capture (Web Speech + Whisper), duplicate detection, LAN sync, Excel export with Dashboard sheet, PDF stamping, cloud MySQL sync. |
