@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Check, Mic, MicOff, X } from "lucide-react";
 import type { ExpenseAccount } from "../lib/types";
 import { parseVoiceCommand } from "../lib/voiceParse";
-import { isSpeechSupported, listenOnce, requestMicPermission } from "../lib/speech";
+import { isSpeechSupported, listenLocal, listenOnce, requestMicPermission } from "../lib/speech";
 import { formatMoney } from "../lib/parse";
 
 interface Values {
@@ -58,10 +58,6 @@ export default function VoiceEntry({ accounts, currency, analysisFieldNames, con
   }, [transcript]);
 
   async function startListening() {
-    if (!isSpeechSupported()) {
-      onNotify("Voice input is not supported in this browser. Type the sentence instead.", "error");
-      return;
-    }
     const permissionGranted = await requestMicPermission();
     if (!permissionGranted) {
       onNotify("Microphone permission not granted. Type your sentence instead.", "error");
@@ -69,7 +65,8 @@ export default function VoiceEntry({ accounts, currency, analysisFieldNames, con
     }
     setListening(true);
     try {
-      const text = await listenOnce();
+      // Tier 1: online speech recognition when supported. Tier 2: bundled offline Whisper model.
+      const text = isSpeechSupported() ? await listenOnce() : await listenLocal();
       if (text) setTranscript(text);
       else onNotify("No speech detected. Try again or type the sentence.", "warning");
     } catch (err) {

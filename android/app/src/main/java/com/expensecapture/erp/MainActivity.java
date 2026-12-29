@@ -2,32 +2,136 @@ package com.expensecapture.erp;
 
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebView;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
 
+import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.BridgeActivity;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 
 public class MainActivity extends BridgeActivity {
     private static final String XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    private static final String PREFS = "erp_prefs";
+    private static final String KEY_BG_SYNC = "background_sync_enabled";
+    private static WeakReference<MainActivity> current = new WeakReference<>(null);
     private final HashMap<String, File> exportedFiles = new HashMap<>();
+
+    public static MainActivity getInstance() {
+        return current.get();
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        current = new WeakReference<>(this);
+        // Accept the PC app's self-signed HTTPS certificate only for local network hosts.
+        getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                if (handler == null) return;
+                String host = null;
+                try {
+                    host = error != null && error.getUrl() != null ? Uri.parse(error.getUrl()).getHost() : null;
+                } catch (Exception ignored) {
+                    host = null;
+                }
+                try {
+                    if (isPrivateLanHost(host)) {
+                        handler.proceed();
+                    } else {
+                        handler.cancel();
+                    }
+                } catch (Exception ignored) {
+                    try { handler.cancel(); } catch (Exception ignored2) { /* no-op */ }
+                }
+            }
+        });
         getBridge().getWebView().addJavascriptInterface(new ExportBridge(), "ErpAndroid");
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        stopService(new Intent(this, LanSyncService.class));
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().resumeTimers();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getBoolean(KEY_BG_SYNC, false)) {
+            try {
+                Intent intent = new Intent(this, LanSyncService.class);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(intent);
+                } else {
+                    startService(intent);
+                }
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().resumeTimers();
+                }
+            } catch (Exception ignored) {
+                // Android may block a background service start. Normal sync still runs while the app is open.
+            }
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (current.get() == this) current = new WeakReference<>(null);
+        super.onDestroy();
+    }
+
+    /** Called by LanSyncService to run a LAN sync inside the existing WebView. */
+    public void runBackgroundSync() {
+        runOnUiThread(() -> {
+            try {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().evaluateJavascript(
+                        "window.__erpBackgroundSync && window.__erpBackgroundSync();", null);
+                }
+            } catch (Exception ignored) {
+                // The WebView may be gone if the app was closed.
+            }
+        });
+    }
+
+    private static boolean isPrivateLanHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        if (host.equals("localhost") || host.equals("127.0.0.1")) return true;
+        String[] parts = host.split("\\.");
+        if (parts.length != 4) return false;
+        try {
+            int a = Integer.parseInt(parts[0]);
+            int b = Integer.parseInt(parts[1]);
+            if (a == 10) return true;
+            if (a == 192 && b == 168) return true;
+            if (a == 172 && b >= 16 && b <= 31) return true;
+            if (a == 169 && b == 254) return true;
+            return false;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     private static String escapeJson(String value) {
@@ -36,6 +140,15 @@ public class MainActivity extends BridgeActivity {
     }
 
     private class ExportBridge {
+        @JavascriptInterface
+        public void setBackgroundSyncEnabled(boolean enabled) {
+            SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+            prefs.edit().putBoolean(KEY_BG_SYNC, enabled).apply();
+            if (!enabled) {
+                stopService(new Intent(MainActivity.this, LanSyncService.class));
+            }
+        }
+
         @JavascriptInterface
         public String saveExcel(String fileName, String base64) {
             try {

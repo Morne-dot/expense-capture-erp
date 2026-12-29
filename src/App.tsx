@@ -686,7 +686,7 @@ export default function App() {
   );
 
   const runLanSync = useCallback(
-    async (announce = false, override?: { host: string; port: number }) => {
+    async (announce = false, override?: { host: string; port: number; secure?: boolean; token?: string }) => {
       if (window.erpDesktop) {
         if (announce) notify("This device is the LAN sync server. Use a phone or web client to sync.", "info");
         return;
@@ -697,6 +697,12 @@ export default function App() {
       }
       if (!cfg?.host) {
         const msg = "Set the Windows PC host and port in Settings first.";
+        setLanStatus((prev) => ({ ...prev, error: msg }));
+        if (announce) notify(msg, "error");
+        return;
+      }
+      if (!cfg?.token) {
+        const msg = "Set the sync key from the PC Settings first.";
         setLanStatus((prev) => ({ ...prev, error: msg }));
         if (announce) notify(msg, "error");
         return;
@@ -717,7 +723,7 @@ export default function App() {
           localFiles.push({ key, mime: blob.type || "application/octet-stream", data: btoa(binary) });
         }
         const outcome = await lanSyncFull(
-          { host: cfg.host, port: cfg.port || 47824 },
+          { host: cfg.host, port: cfg.port || 47824, secure: cfg.secure, token: cfg.token },
           slipsRef.current,
           tombstonesRef.current,
           lanStatusRef.current.lastSyncAt,
@@ -731,10 +737,15 @@ export default function App() {
           return;
         }
         const tombstoneIds = new Set(outcome.receivedTombstones.map((t) => t.id));
-        // Replace local slips with server copy (clears sent slips).
+        // Replace local slips with the server copy (clears sent slips).
+        // Guard: never wipe local slips when the reply has no usable slips.
         const received = outcome.received.filter((s) => !tombstoneIds.has(s.id));
-        if (received.length === 0 && slipsRef.current.length > 0) {
-          if (announce) notify("Server returned no slips; local data kept.", "warning");
+        const remainingLocal = slipsRef.current.filter((s) => !tombstoneIds.has(s.id));
+        let keptLocal = false;
+        if (received.length === 0 && remainingLocal.length > 0) {
+          // Guard: an empty valid reply must not wipe local slips. Keep them and still apply tombstones and files.
+          keptLocal = true;
+          setSlips((prev) => prev.filter((s) => !tombstoneIds.has(s.id)));
         } else {
           setSlips(() => received);
         }
@@ -754,7 +765,12 @@ export default function App() {
         setLanStatus({ lastSyncAt: outcome.newLastSyncAt, error: null });
         lanRetryAttemptRef.current = 0;
         if (announce) {
-          notify(`LAN sync done. ${outcome.sent} sent, ${outcome.received.length} received.`, "success");
+          notify(
+            keptLocal
+              ? `LAN sync done. ${outcome.sent} sent. The PC returned no slips, so your local slips were kept.`
+              : `LAN sync done. ${outcome.sent} sent, ${outcome.received.length} received.`,
+            keptLocal ? "warning" : "success",
+          );
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : "LAN sync failed.";
@@ -794,7 +810,25 @@ export default function App() {
     void runLanSync(false);
     const timer = window.setInterval(() => void runLanSync(false), 10000);
     return () => window.clearInterval(timer);
-  }, [settings.lanSync?.host, settings.lanSync?.port, runLanSync]);
+  }, [settings.lanSync?.host, settings.lanSync?.port, settings.lanSync?.secure, settings.lanSync?.token, runLanSync]);
+
+  // Allow the Android background sync service to trigger a LAN sync in this WebView.
+  useEffect(() => {
+    window.__erpBackgroundSync = () => void runLanSync(false);
+    return () => {
+      delete window.__erpBackgroundSync;
+    };
+  }, [runLanSync]);
+
+  // Tell Android whether background sync should run while the app is in the background.
+  useEffect(() => {
+    const enabled = Boolean(settings.lanSync?.host && settings.lanSync?.token) && !window.erpDesktop;
+    try {
+      window.ErpAndroid?.setBackgroundSyncEnabled?.(enabled);
+    } catch {
+      // Ignore on platforms without the Android bridge.
+    }
+  }, [settings.lanSync?.host]);
 
   const handleCloudChange = useCallback((cloud: CloudConfig | undefined) => {
     const prev = settingsRef.current.cloud;

@@ -25,10 +25,20 @@ interface DesktopBridge {
   openExport(target: string): Promise<{ ok: boolean; error?: string }>;
   showExport(target: string): Promise<void>;
   ackProcessed(sourcePath: string | null): Promise<void>;
-  getLocalIp(): Promise<{ ok: boolean; ip?: string; port?: number; error?: string }>;
-  syncStart(): Promise<{ ok: boolean; port?: number }>;
+  getLocalIp(): Promise<{
+    ok: boolean;
+    ip?: string;
+    port?: number;
+    secure?: boolean;
+    url?: string;
+    token?: string;
+    fingerprint?: string;
+    certError?: string;
+    error?: string;
+  }>;
+  syncStart(): Promise<{ ok: boolean; port?: number; secure?: boolean }>;
   syncStop(): Promise<{ ok: boolean }>;
-  syncStatus(): Promise<{ ok: boolean; port?: number; dbAvailable?: boolean }>;
+  syncStatus(): Promise<{ ok: boolean; port?: number; dbAvailable?: boolean; secure?: boolean }>;
   onWatchedFile(cb: (payload: { fileName: string; base64: string; sourcePath: string }) => void): () => void;
   onOpenFile(cb: (payload: { fileName: string; base64: string }) => void): () => void;
 }
@@ -36,9 +46,11 @@ interface DesktopBridge {
 interface AndroidExportBridge {
   saveExcel(fileName: string, base64: string): string;
   openExcel(fileName: string): string;
+  setBackgroundSyncEnabled?(enabled: boolean): void;
 }
 
 interface Window {
   erpDesktop?: DesktopBridge;
   ErpAndroid?: AndroidExportBridge;
+  __erpBackgroundSync?: () => void;
 }

@@ -1,6 +1,8 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
+const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
+const https = require("https");
 const path = require("path");
 const chokidar = require("chokidar");
 
@@ -40,7 +42,7 @@ const SETTINGS_FILE = () => path.join(app.getPath("userData"), "settings.json");
 
 let mainWindow = null;
 let watcher = null;
-let settings = { watchDir: "", archiveDir: "" };
+let settings = { watchDir: "", archiveDir: "", syncToken: "" };
 const pendingPaths = new Set();
 
 function loadSettings() {
@@ -50,9 +52,10 @@ function loadSettings() {
     settings = {
       watchDir: typeof parsed.watchDir === "string" ? parsed.watchDir : "",
       archiveDir: typeof parsed.archiveDir === "string" ? parsed.archiveDir : "",
+      syncToken: typeof parsed.syncToken === "string" ? parsed.syncToken : "",
     };
   } catch {
-    settings = { watchDir: "", archiveDir: "" };
+    settings = { watchDir: "", archiveDir: "", syncToken: "" };
   }
   return settings;
 }
@@ -148,28 +151,187 @@ function deleteSyncFile(key) {
   db.prepare("UPDATE files SET deleted = 1 WHERE user_id = ? AND key = ?").run("local", key);
 }
 
-// Sync HTTP server on LAN
+// Sync HTTPS server on LAN (TLS with a self-signed certificate + pairing key).
 const SYNC_PORT = 47824;
+const SYNC_MAX_BODY = 160 * 1024 * 1024;
 let syncServer = null;
+let syncSecure = false;
+let syncCert = null;
+let syncCertError = "";
+let syncStarting = false;
+
+function lanCertPaths() {
+  const dir = app.getPath("userData");
+  return { cert: path.join(dir, "lan-cert.pem"), key: path.join(dir, "lan-key.pem") };
+}
+
+function createLanCert() {
+  const os = require("os");
+  const ips = new Set(["127.0.0.1"]);
+  const nets = os.networkInterfaces();
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (net.family === "IPv4") ips.add(net.address);
+    }
+  }
+  const selfsigned = require("selfsigned");
+  const pems = selfsigned.generate([{ name: "commonName", value: "Expense Capture ERP LAN" }], {
+    days: 3650,
+    keySize: 2048,
+    algorithm: "sha256",
+    extensions: [
+      { name: "basicConstraints", cA: false },
+      { name: "keyUsage", digitalSignature: true, keyEncipherment: true },
+      { name: "extKeyUsage", serverAuth: true },
+      {
+        name: "subjectAltName",
+        altNames: [{ type: 2, value: "localhost" }, ...Array.from(ips).map((ip) => ({ type: 7, ip }))],
+      },
+    ],
+  });
+  return { cert: pems.cert, key: pems.private };
+}
+
+function ensureLanCert() {
+  if (syncCert) return syncCert;
+  syncCertError = "";
+  const paths = lanCertPaths();
+  try {
+    syncCert = { cert: fs.readFileSync(paths.cert, "utf8"), key: fs.readFileSync(paths.key, "utf8") };
+    return syncCert;
+  } catch {
+    // No saved certificate yet. Generate one below.
+  }
+  try {
+    syncCert = createLanCert();
+    fs.mkdirSync(path.dirname(paths.cert), { recursive: true });
+    fs.writeFileSync(paths.cert, syncCert.cert, "utf8");
+    fs.writeFileSync(paths.key, syncCert.key, { encoding: "utf8", mode: 0o600 });
+    return syncCert;
+  } catch (err) {
+    syncCertError = err instanceof Error ? err.message : String(err);
+    console.error("Could not create the LAN TLS certificate:", err);
+    syncCert = null;
+    return null;
+  }
+}
+
+function certFingerprint(certPem) {
+  return crypto.createHash("sha256").update(certPem).digest("hex");
+}
+
+function syncCorsHeaders() {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-Sync-Token",
+    "Cache-Control": "no-store",
+  };
+}
+
+function sendSyncJson(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    ...syncCorsHeaders(),
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+function isSyncAuthorized(req) {
+  const expected = settings.syncToken;
+  const got = req.headers["x-sync-token"];
+  if (!expected || typeof got !== "string") return false;
+  const a = Buffer.from(got);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function readSyncBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > SYNC_MAX_BODY) {
+        reject(new Error("Request body is too large."));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
 
 function startSyncServer() {
-  if (!db) return;
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
-    const pathname = decodeURIComponent(url.pathname);
+  if (syncServer || syncStarting) return;
+  if (!db) {
+    console.error("Sync server not started: SQLite sync database is not available.");
+    return;
+  }
+  syncStarting = true;
+  let certs = null;
+  try {
+    certs = ensureLanCert();
+  } catch (err) {
+    syncCertError = err instanceof Error ? err.message : String(err);
+    certs = null;
+  }
+  syncSecure = Boolean(certs);
+  let handler;
+  try {
+    handler = (req, res) => {
+    let url;
+    try {
+      url = new URL(req.url || "/", `${syncSecure ? "https" : "http"}://${req.headers.host || "localhost"}`);
+    } catch {
+      sendSyncJson(res, 400, { ok: false, error: "Bad request" });
+      return;
+    }
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      sendSyncJson(res, 400, { ok: false, error: "Bad request" });
+      return;
+    }
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, syncCorsHeaders());
+      res.end();
+      return;
+    }
+    if (!pathname.startsWith("/api/")) {
+      sendSyncJson(res, 404, { ok: false, error: "Not found" });
+      return;
+    }
+    if (!isSyncAuthorized(req)) {
+      sendSyncJson(res, 401, { ok: false, error: "The sync key is missing or not correct." });
+      return;
+    }
+    if (!db) {
+      sendSyncJson(res, 503, { ok: false, error: "The sync database is not available on this PC." });
+      return;
+    }
 
     if (req.method === "GET" && pathname === "/api/sync-health") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, name: "expense-sync", time: new Date().toISOString() }));
+      sendSyncJson(res, 200, { ok: true, name: "expense-sync", time: new Date().toISOString() });
       return;
     }
 
     if (req.method === "POST" && pathname === "/api/sync-receive") {
-      let body = "";
-      req.on("data", (chunk) => { body += chunk; });
-      req.on("end", () => {
-        try {
-          const data = JSON.parse(body);
+      readSyncBody(req)
+        .then((body) => {
+          let data;
+          try {
+            data = JSON.parse(body);
+          } catch {
+            sendSyncJson(res, 400, { ok: false, error: "Body must be valid JSON." });
+            return;
+          }
           const slips = Array.isArray(data.slips) ? data.slips : [];
           const tombstones = Array.isArray(data.tombstones) ? data.tombstones : [];
           const files = Array.isArray(data.files) ? data.files : [];
@@ -181,24 +343,29 @@ function startSyncServer() {
                 const existing = db.prepare("SELECT id FROM slips WHERE user_id = ? AND json LIKE ?").all("local", `%\"fileHash\":\"${slip.fileHash}\"%`);
                 if (existing.some((r) => r.id !== slip.id)) continue;
               }
-              upsertSyncRow(slip); received++;
+              upsertSyncRow(slip);
+              received++;
             }
           }
           let deleted = 0;
           for (const tomb of tombstones) {
-            if (tomb && typeof tomb.id === "string") { deleteSyncRow(tomb.id); deleted++; }
+            if (tomb && typeof tomb.id === "string") {
+              deleteSyncRow(tomb.id);
+              deleted++;
+            }
           }
           let filesReceived = 0;
           for (const file of files) {
-            if (file && typeof file.key === "string") { upsertSyncFile(file); filesReceived++; }
+            if (file && typeof file.key === "string") {
+              upsertSyncFile(file);
+              filesReceived++;
+            }
           }
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: true, received, deleted, filesReceived }));
-        } catch (err) {
-          res.writeHead(400, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "Bad request" }));
-        }
-      });
+          sendSyncJson(res, 200, { ok: true, received, deleted, filesReceived });
+        })
+        .catch((err) => {
+          sendSyncJson(res, 413, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        });
       return;
     }
 
@@ -207,19 +374,56 @@ function startSyncServer() {
       const slips = getSyncRows(since);
       const tombstones = getDeletedSyncRows();
       const files = getSyncFiles(since);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, slips, tombstones, files, count: slips.length }));
+      sendSyncJson(res, 200, {
+        ok: true,
+        slips,
+        tombstones,
+        files,
+        count: slips.length,
+        serverTime: new Date().toISOString(),
+      });
       return;
     }
 
-    res.writeHead(404, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: false, error: "Not found" }));
+    sendSyncJson(res, 404, { ok: false, error: "Not found" });
+  };
+  } catch (err) {
+    syncCertError = err instanceof Error ? err.message : String(err);
+    console.error("Sync handler setup failed:", err);
+    syncStarting = false;
+    return;
+  }
+
+  let server;
+  try {
+    server = certs
+      ? https.createServer({ key: certs.key, cert: certs.cert }, handler)
+      : http.createServer(handler);
+  } catch (err) {
+    syncCertError = err instanceof Error ? err.message : String(err);
+    console.error("Could not create the sync server, falling back to HTTP:", err);
+    certs = null;
+    syncSecure = false;
+    syncCert = null;
+    try { fs.unlinkSync(lanCertPaths().cert); } catch { /* ignore */ }
+    try { fs.unlinkSync(lanCertPaths().key); } catch { /* ignore */ }
+    server = http.createServer(handler);
+  }
+  server.on("error", (err) => {
+    console.error("Sync server error:", err);
+    syncStarting = false;
   });
-  server.on("error", (err) => { console.error("Sync server error:", err); });
-  server.listen(SYNC_PORT, "0.0.0.0", () => {
-    console.log(`Sync server on http://0.0.0.0:${SYNC_PORT}`);
-    syncServer = server;
-  });
+  try {
+    server.listen(SYNC_PORT, "0.0.0.0", () => {
+      console.log(`Sync server on ${syncSecure ? "https" : "http"}://0.0.0.0:${SYNC_PORT}`);
+      syncServer = server;
+      syncStarting = false;
+    });
+  } catch (err) {
+    syncCertError = err instanceof Error ? err.message : String(err);
+    console.error("Could not start the sync server:", err);
+    syncStarting = false;
+  }
 }
 
 function stopSyncServer() {
@@ -410,6 +614,9 @@ app.whenReady().then(async () => {
   if (!settings.archiveDir) {
     settings.archiveDir = path.join(app.getPath("pictures"), "ExpenseCapture", "Filed PDFs");
   }
+  if (!settings.syncToken) {
+    settings.syncToken = crypto.randomBytes(24).toString("hex");
+  }
   try {
     fs.mkdirSync(settings.watchDir, { recursive: true });
     fs.mkdirSync(settings.archiveDir, { recursive: true });
@@ -450,7 +657,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("erp:sync-start", () => {
     startSyncServer();
-    return { ok: true, port: SYNC_PORT };
+    return { ok: true, port: SYNC_PORT, secure: syncSecure };
   });
 
   ipcMain.handle("erp:sync-stop", () => {
@@ -459,16 +666,33 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle("erp:sync-status", () => {
-    return { ok: true, port: SYNC_PORT, dbAvailable: !!db };
+    return { ok: true, port: SYNC_PORT, dbAvailable: !!db, secure: syncSecure };
   });
 
   ipcMain.handle("erp:get-local-ip", () => {
     const os = require("os");
     const nets = os.networkInterfaces();
+    let cert = null;
+    try {
+      cert = ensureLanCert();
+    } catch (err) {
+      syncCertError = err instanceof Error ? err.message : String(err);
+      cert = null;
+    }
     for (const name of Object.keys(nets)) {
       for (const net of nets[name] || []) {
         if (net.family === "IPv4" && !net.internal) {
-          return { ok: true, ip: net.address, port: SYNC_PORT };
+          const scheme = cert ? "https" : "http";
+          return {
+            ok: true,
+            ip: net.address,
+            port: SYNC_PORT,
+            secure: Boolean(cert),
+            url: `${scheme}://${net.address}:${SYNC_PORT}`,
+            token: settings.syncToken,
+            fingerprint: cert ? certFingerprint(cert.cert) : "",
+            certError: cert ? "" : (syncCertError || "Could not create the TLS certificate. The PC is serving HTTP."),
+          };
         }
       }
     }

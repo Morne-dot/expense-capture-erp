@@ -16,3 +16,4 @@ server/node_modules/
 server/package-lock.json
 
 .vercel
+.venv-cli/

@@ -29,7 +29,7 @@ interface Props {
   onCloudChange: (cloud: CloudConfig | undefined) => void;
   onCloudSyncNow: () => void;
   cloudStatus: { lastSyncAt: string | null; error: string | null };
-  onLanSyncNow: (config?: { host: string; port: number }, announce?: boolean) => void;
+  onLanSyncNow: (config?: { host: string; port: number; secure?: boolean; token?: string }, announce?: boolean) => void;
   lanStatus: { lastSyncAt: string | null; error: string | null };
 }
 
@@ -56,9 +56,11 @@ export default function Settings({
   const [contraCard, setContraCard] = useState(settings.contraAccounts?.creditCard ?? "Credit Card");
   const [contraEft, setContraEft] = useState(settings.contraAccounts?.eft ?? "EFT / Cheque Account");
   const [folderBusy, setFolderBusy] = useState<string | null>(null);
-  const [localIp, setLocalIp] = useState<{ ip: string; port: number } | null>(null);
+  const [localIp, setLocalIp] = useState<{ ip: string; port: number; url: string; token: string; fingerprint: string; secure: boolean; certError?: string } | null>(null);
   const [lanHost, setLanHost] = useState(settings.lanSync?.host ?? "");
   const [lanPort, setLanPort] = useState(String(settings.lanSync?.port ?? 47824));
+  const [lanSecure, setLanSecure] = useState(settings.lanSync?.secure !== false);
+  const [lanToken, setLanToken] = useState(settings.lanSync?.token ?? "");
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [cloudUrl, setCloudUrl] = useState(settings.cloud?.url || "");
   const [cloudEmail, setCloudEmail] = useState(settings.cloud?.email || "");
@@ -70,16 +72,25 @@ export default function Settings({
 
   useEffect(() => {
     if (!bridge?.getLocalIp) return;
-    void bridge.getLocalIp().then((res: { ok?: boolean; ip?: string; port?: number }) => {
-      if (res?.ok && res.ip) setLocalIp({ ip: res.ip, port: res.port ?? 47824 });
+    void bridge.getLocalIp().then((res) => {
+      if (res?.ok && res.ip) {
+        setLocalIp({
+          ip: res.ip,
+          port: res.port ?? 47824,
+          url: res.url ?? `${res.secure === false ? "http" : "https"}://${res.ip}:${res.port ?? 47824}`,
+          token: res.token ?? "",
+          fingerprint: res.fingerprint ?? "",
+          secure: res.secure !== false,
+          certError: res.certError,
+        });
+      }
     }).catch(() => undefined);
   }, [bridge]);
 
   useEffect(() => {
     if (!localIp || !qrCanvasRef.current) return;
     const canvas = qrCanvasRef.current;
-    const url = `http://${localIp.ip}:${localIp.port}`;
-    void QRCode.toCanvas(canvas, url, { width: 180, margin: 2 }).catch((err: unknown) => {
+    void QRCode.toCanvas(canvas, localIp.url, { width: 180, margin: 2 }).catch((err: unknown) => {
       console.error("QR code error:", err);
     });
   }, [localIp]);
@@ -460,11 +471,23 @@ export default function Settings({
           {localIp ? (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
               <canvas ref={qrCanvasRef} />
-              <p className="hint">http://{localIp.ip}:{localIp.port}</p>
-              <button className="btn btn-ghost btn-sm" onClick={() => navigator.clipboard.writeText(`http://${localIp.ip}:${localIp.port}`)}>
+              <p className="hint">{localIp.url}</p>
+              <p className="hint">Sync key: <code>{localIp.token}</code></p>
+              <button className="btn btn-ghost btn-sm" onClick={() => navigator.clipboard.writeText(localIp.token)}>
+                Copy sync key
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={() => navigator.clipboard.writeText(localIp.url)}>
                 Copy link
               </button>
               <button className="btn btn-primary btn-sm" onClick={() => onLanSyncNow(undefined, true)}>Sync now (LAN)</button>
+              {localIp.secure ? (
+                <p className="hint">Enter this link and sync key in the phone app under Settings. The link uses HTTPS with a self-signed certificate; the app accepts it only for local network addresses.</p>
+              ) : (
+                <div className="banner banner-warn">
+                  <AlertTriangle size={16} />
+                  <span>HTTPS could not be set up ({localIp.certError || "certificate creation failed"}). The PC is serving HTTP. In the phone app, switch Connection to HTTP, or fix the certificate and restart.</span>
+                </div>
+              )}
               <p className="hint">Last LAN sync: {lanStatus.lastSyncAt ? new Date(lanStatus.lastSyncAt).toLocaleString() : "Not synced yet"}</p>
               {lanStatus.error ? (
                 <div className="banner banner-warn">
@@ -496,6 +519,17 @@ export default function Settings({
               <span>Port</span>
               <input value={lanPort} onChange={(e) => setLanPort(e.target.value)} type="number" placeholder="47824" />
             </label>
+            <label className="field span-2">
+              <span>Sync key (from PC Settings)</span>
+              <input value={lanToken} onChange={(e) => setLanToken(e.target.value.trim())} placeholder="Paste the sync key shown on the PC" autoComplete="off" />
+            </label>
+            <label className="field">
+              <span>Connection</span>
+              <select value={lanSecure ? "https" : "http"} onChange={(e) => setLanSecure(e.target.value === "https")}>
+                <option value="https">HTTPS (recommended)</option>
+                <option value="http">HTTP (old PC app only)</option>
+              </select>
+            </label>
           </div>
           <div className="button-row">
             <button
@@ -503,12 +537,17 @@ export default function Settings({
               onClick={() => {
                 const host = lanHost.trim();
                 const port = Number(lanPort) || 47824;
+                const token = lanToken.trim();
                 if (!host) {
                   onNotify("Enter the Windows PC IP address.", "error");
                   return;
                 }
-                onUpdateSettings({ lanSync: { host, port } });
-                onLanSyncNow({ host, port }, true);
+                if (!token) {
+                  onNotify("Enter the sync key shown in the PC app Settings.", "error");
+                  return;
+                }
+                onUpdateSettings({ lanSync: { host, port, secure: lanSecure, token } });
+                onLanSyncNow({ host, port, secure: lanSecure, token }, true);
               }}
             >
               Sync now (LAN)
@@ -521,6 +560,7 @@ export default function Settings({
               <span>LAN sync error: {lanStatus.error}</span>
             </div>
           ) : null}
+          <p className="hint">If the PC shows an HTTP link because certificate creation failed, switch Connection to HTTP.</p>
           <p className="hint">Make sure the Windows desktop app is running and listening on port 47824.</p>
         </section>
       )}
