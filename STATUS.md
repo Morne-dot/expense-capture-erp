@@ -22,7 +22,9 @@ Last updated: 2026-12-28
 ## In Progress
 - #4 Runtime verification of LAN sync HTTPS and token auth on real devices.
 - MySQL cloud sync (issue #1): link DB to private SQL host.
-- SignPath application submitted; awaiting approval.
+- SignPath application: not yet submitted.
+- Playwright test: all three tabs pass, no console errors.
+- Project documentation created (PROJECT_DOCUMENTATION.md).
 
 ## To Do
 - Test offline Whisper on a real microphone.
