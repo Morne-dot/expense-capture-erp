@@ -12,3 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OCR improvements, duplicate detection, folder watch, total parsing
 - Transaction number capture, adaptive layout learning, voice control
 - Account selection by number or description
+
+### 1.1.1 - 2026-12-27
+- Auto-assessed as patch change (from git diff)
+
+
+### 1.1.2 - 2026-12-27
+- Auto-assessed as patch change (from git diff)
+
+
+### 1.1.3 - 2026-12-27
+- Auto-assessed as patch change (from git diff)
+
+
+### 1.1.4 - 2026-12-28
+- Auto-assessed as patch change (from git diff)
+
+
+### 1.1.5 - 2026-12-28
+- Auto-assessed as patch change (from git diff)
+
