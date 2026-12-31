@@ -92,7 +92,8 @@ export default function Settings({
     let cancelled = false;
     void (async () => {
       try {
-        const url = await QRCode.toDataURL(localIp.url, { width: 180, margin: 2 });
+        const qrPayload = JSON.stringify({ url: localIp.url, token: localIp.token });
+        const url = await QRCode.toDataURL(qrPayload, { width: 180, margin: 2 });
         if (!cancelled) setQrDataUrl(url);
       } catch (err) {
         console.error("QR code error:", err);
