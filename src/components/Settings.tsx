@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Morné Rossouw / Omni-Tech. All rights reserved.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Cloud,
@@ -18,7 +18,7 @@ import {
 import type { AppSettings, CloudConfig, ExpenseAccount, SlipRecord, AnalysisFieldNames } from "../lib/types";
 import { cloudLogin, cloudRegister } from "../lib/cloud";
 import { APP_VERSION } from "../lib/version";
-import QRCode from "qrcode";
+import * as QRCode from "qrcode";
 
 interface Props {
   settings: AppSettings;
@@ -61,7 +61,7 @@ export default function Settings({
   const [lanPort, setLanPort] = useState(String(settings.lanSync?.port ?? 47824));
   const [lanSecure, setLanSecure] = useState(settings.lanSync?.secure !== false);
   const [lanToken, setLanToken] = useState(settings.lanSync?.token ?? "");
-  const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [cloudUrl, setCloudUrl] = useState(settings.cloud?.url || "");
   const [cloudEmail, setCloudEmail] = useState(settings.cloud?.email || "");
   const [cloudName, setCloudName] = useState(settings.cloud?.name || "");
@@ -88,11 +88,18 @@ export default function Settings({
   }, [bridge]);
 
   useEffect(() => {
-    if (!localIp || !qrCanvasRef.current) return;
-    const canvas = qrCanvasRef.current;
-    void QRCode.toCanvas(canvas, localIp.url, { width: 180, margin: 2 }).catch((err: unknown) => {
-      console.error("QR code error:", err);
-    });
+    if (!localIp) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const url = await QRCode.toDataURL(localIp.url, { width: 180, margin: 2 });
+        if (!cancelled) setQrDataUrl(url);
+      } catch (err) {
+        console.error("QR code error:", err);
+        if (!cancelled) setQrDataUrl(null);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [localIp]);
   const posted = slips.filter((s) => s.status === "posted");
   const filedCount = posted.filter((s) => s.filedFileName).length;
@@ -470,7 +477,11 @@ export default function Settings({
           </div>
           {localIp ? (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
-              <canvas ref={qrCanvasRef} />
+{qrDataUrl ? (
+                <img src={qrDataUrl} alt="QR code for LAN sync URL" width={180} height={180} />
+              ) : (
+                <p className="hint">Generating QR code…</p>
+              )}
               <p className="hint">{localIp.url}</p>
               <p className="hint">Sync key: <code>{localIp.token}</code></p>
               <button className="btn btn-ghost btn-sm" onClick={() => navigator.clipboard.writeText(localIp.token)}>
