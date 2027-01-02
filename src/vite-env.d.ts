@@ -28,7 +28,9 @@ interface DesktopBridge {
   getLocalIp(): Promise<{ ok: boolean; ip?: string; port?: number; error?: string }>;
   syncStart(): Promise<{ ok: boolean; port?: number }>;
   syncStop(): Promise<{ ok: boolean }>;
-  syncStatus(): Promise<{ ok: boolean; port?: number; dbAvailable?: boolean }>;
+  syncStatus(): Promise<{ ok: boolean; port?: number; dbAvailable?: boolean; secure?: boolean }>;
+  getSyncToken(): Promise<{ token?: string }>;
+  regenerateSyncToken(): Promise<{ token?: string }>;
   onWatchedFile(cb: (payload: { fileName: string; base64: string; sourcePath: string }) => void): () => void;
   onOpenFile(cb: (payload: { fileName: string; base64: string }) => void): () => void;
 }

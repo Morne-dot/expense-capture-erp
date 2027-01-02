@@ -29,7 +29,7 @@ interface Props {
   onCloudChange: (cloud: CloudConfig | undefined) => void;
   onCloudSyncNow: () => void;
   cloudStatus: { lastSyncAt: string | null; error: string | null };
-  onLanSyncNow: (config?: { host: string; port: number }, announce?: boolean) => void;
+  onLanSyncNow: (config?: { host: string; port: number; token?: string }, announce?: boolean) => void;
   lanStatus: { lastSyncAt: string | null; error: string | null };
 }
 
@@ -59,6 +59,7 @@ export default function Settings({
   const [localIp, setLocalIp] = useState<{ ip: string; port: number } | null>(null);
   const [lanHost, setLanHost] = useState(settings.lanSync?.host ?? "");
   const [lanPort, setLanPort] = useState(String(settings.lanSync?.port ?? 47824));
+  const [lanToken, setLanToken] = useState(settings.lanSync?.token ?? "");
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [cloudUrl, setCloudUrl] = useState(settings.cloud?.url || "");
   const [cloudEmail, setCloudEmail] = useState(settings.cloud?.email || "");
@@ -76,9 +77,27 @@ export default function Settings({
   }, [bridge]);
 
   useEffect(() => {
+    if (!bridge?.getSyncToken) return;
+    void bridge.getSyncToken().then((res: { token?: string }) => {
+      if (res?.token) setLanToken(res.token);
+    }).catch(() => undefined);
+  }, [bridge]);
+
+  async function regenerateLanToken() {
+    if (!bridge) return;
+    try {
+      const res = await bridge.regenerateSyncToken();
+      setLanToken(res.token ?? "");
+      onNotify("Sync token regenerated.", "success");
+    } catch {
+      onNotify("Could not regenerate the sync token.", "error");
+    }
+  }
+
+  useEffect(() => {
     if (!localIp || !qrCanvasRef.current) return;
     const canvas = qrCanvasRef.current;
-    const url = `http://${localIp.ip}:${localIp.port}`;
+    const url = `https://${localIp.ip}:${localIp.port}`;
     void QRCode.toCanvas(canvas, url, { width: 180, margin: 2 }).catch((err: unknown) => {
       console.error("QR code error:", err);
     });
@@ -460,10 +479,20 @@ export default function Settings({
           {localIp ? (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
               <canvas ref={qrCanvasRef} />
-              <p className="hint">http://{localIp.ip}:{localIp.port}</p>
-              <button className="btn btn-ghost btn-sm" onClick={() => navigator.clipboard.writeText(`http://${localIp.ip}:${localIp.port}`)}>
+              <p className="hint">https://{localIp.ip}:{localIp.port}</p>
+              <button className="btn btn-ghost btn-sm" onClick={() => navigator.clipboard.writeText(`https://${localIp.ip}:${localIp.port}`)}>
                 Copy link
               </button>
+              <div className="field">
+                <span>Sync token</span>
+                <input
+                  value={lanToken}
+                  onChange={(e) => setLanToken(e.target.value)}
+                  readOnly
+                  style={{ width: 220, background: "#f7f5f0" }}
+                />
+                <button className="btn btn-ghost btn-sm" onClick={regenerateLanToken}>Regenerate</button>
+              </div>
               <button className="btn btn-primary btn-sm" onClick={() => onLanSyncNow(undefined, true)}>Sync now (LAN)</button>
               <p className="hint">Last LAN sync: {lanStatus.lastSyncAt ? new Date(lanStatus.lastSyncAt).toLocaleString() : "Not synced yet"}</p>
               {lanStatus.error ? (
@@ -496,6 +525,10 @@ export default function Settings({
               <span>Port</span>
               <input value={lanPort} onChange={(e) => setLanPort(e.target.value)} type="number" placeholder="47824" />
             </label>
+            <label className="field">
+              <span>Sync token</span>
+              <input value={lanToken} onChange={(e) => setLanToken(e.target.value)} placeholder="From PC Settings" />
+            </label>
           </div>
           <div className="button-row">
             <button
@@ -507,8 +540,8 @@ export default function Settings({
                   onNotify("Enter the Windows PC IP address.", "error");
                   return;
                 }
-                onUpdateSettings({ lanSync: { host, port } });
-                onLanSyncNow({ host, port }, true);
+                onUpdateSettings({ lanSync: { host, port, token: lanToken.trim() || undefined } });
+                onLanSyncNow({ host, port, token: lanToken.trim() || undefined }, true);
               }}
             >
               Sync now (LAN)

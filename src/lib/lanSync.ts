@@ -12,6 +12,7 @@ export interface LanSyncConfig {
   host: string;
   port: number;
   secure?: boolean;
+  token?: string;
 }
 
 export interface LanSyncFile {
@@ -25,7 +26,8 @@ const DEFAULT_PORT = 47824;
 export function getLanSyncUrl(config: LanSyncConfig): string {
   const host = config.host.replace(/\/+$/, "");
   const port = config.port || DEFAULT_PORT;
-  const scheme = config.secure ? "https" : "http";
+  // Default to HTTPS so the phone reaches the desktop's TLS sync server.
+  const scheme = config.secure === false ? "http" : "https";
   return `${scheme}://${host}:${port}`;
 }
 
@@ -51,7 +53,10 @@ export async function lanSyncSend(
     const url = `${getLanSyncUrl(config)}/api/sync-receive`;
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(config.token ? { "X-Sync-Token": config.token } : {}),
+      },
       body: JSON.stringify({ slips, tombstones, files: files ?? [] }),
     });
     if (!res.ok) {
@@ -77,7 +82,12 @@ export async function lanSyncReceive(
 ): Promise<{ ok: boolean; slips: SlipRecord[]; tombstones: { id: string; updatedAt: string }[]; files: LanSyncFile[]; count: number; error?: string }> {
   try {
     const url = `${getLanSyncUrl(config)}/api/sync-send${since ? `?since=${encodeURIComponent(since)}` : ""}`;
-    const res = await fetch(url, { method: "GET" });
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        ...(config.token ? { "X-Sync-Token": config.token } : {}),
+      },
+    });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       return { ok: false, slips: [], tombstones: [], files: [], count: 0, error: text || `HTTP ${res.status}` };

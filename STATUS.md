@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 2026-12-28
+Last updated: 2027-01-02
 
 ## Done
 - OCR capture, duplicate detection, voice capture (online + offline Whisper).

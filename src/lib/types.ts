@@ -84,7 +84,7 @@ export interface AppSettings {
   watchDir?: string;
   archiveDir?: string;
   cloud?: CloudConfig;
-  lanSync?: { host: string; port: number };
+  lanSync?: { host: string; port: number; token?: string };
   analysisFieldNames?: AnalysisFieldNames;
   contraAccounts?: { pettyCash: string; creditCard: string; eft: string };
 }

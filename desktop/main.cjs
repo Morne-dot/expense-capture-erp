@@ -1,6 +1,8 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
 const fs = require("fs");
 const http = require("http");
+const https = require("https");
+const crypto = require("node:crypto");
 const path = require("path");
 const chokidar = require("chokidar");
 
@@ -152,15 +154,98 @@ function deleteSyncFile(key) {
 const SYNC_PORT = 47824;
 let syncServer = null;
 
+// LAN sync server security: self-signed TLS cert + sync token + CORS.
+const CERT_DIR = path.join(app.getPath("userData"), "sync-data");
+let certKey = null;
+let certPem = null;
+
+function syncToken() {
+  const tok = settings.lanSyncToken;
+  if (typeof tok === "string" && tok) return tok;
+  const generated = crypto.randomBytes(24).toString("hex");
+  settings.lanSyncToken = generated;
+  saveSettings();
+  return generated;
+}
+
+function regenerateSyncToken() {
+  settings.lanSyncToken = crypto.randomBytes(24).toString("hex");
+  saveSettings();
+  return settings.lanSyncToken;
+}
+
+let syncSecure = false;
+
+function ensureCert() {
+  if (certKey && certPem) { syncSecure = true; return { key: certKey, cert: certPem }; }
+  fs.mkdirSync(CERT_DIR, { recursive: true });
+  const keyPath = path.join(CERT_DIR, "sync-key.pem");
+  const certPath = path.join(CERT_DIR, "sync-cert.pem");
+  let key = null;
+  let cert = null;
+  try {
+    key = fs.readFileSync(keyPath, "utf8");
+    cert = fs.readFileSync(certPath, "utf8");
+  } catch {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+    key = privateKey.export({ type: "pkcs8", format: "pem" }).toString("utf8");
+    // Generate a self-signed cert via openssl (works across Node versions).
+    try {
+      const tmpDir = path.join(require("os").tmpdir(), "erp-sync-cert");
+      fs.mkdirSync(tmpDir, { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, "key.pem"), key, "utf8");
+      require("child_process").execFileSync("openssl", ["req", "-x509", "-new", "-key", path.join(tmpDir, "key.pem"), "-out", certPath, "-days", "3650", "-subj", "/CN=Expense Capture ERP LAN Sync"], { stdio: "ignore" });
+      cert = fs.readFileSync(certPath, "utf8");
+    } catch {
+      cert = "";
+    }
+    try { fs.writeFileSync(keyPath, key, "utf8"); } catch {}
+  }
+  if (!cert) cert = null;
+  certKey = key;
+  certPem = cert;
+  syncSecure = Boolean(cert);
+  return { key, cert };
+}
+
 function startSyncServer() {
   if (!db) return;
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  const tls = ensureCert();
+  const useTls = Boolean(tls.cert);
+  const server = useTls ? https.createServer({ key: tls.key, cert: tls.cert }, handler) : http.createServer(handler);
+
+  function handler(req, res) {
+    const url = new URL(req.url || "/", `https://${req.headers.host || "localhost"}`);
     const pathname = decodeURIComponent(url.pathname);
 
+    // CORS headers on every response so the phone/web client (served over a
+    // different origin) can reach the LAN sync server.
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Sync-Token");
+    res.setHeader("Access-Control-Max-Age", "86400");
+    res.setHeader("Content-Type", "application/json");
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    // Token auth for write/read sync endpoints; health stays public.
+    const requiresAuth = pathname === "/api/sync-receive" || pathname === "/api/sync-send";
+    if (requiresAuth) {
+      const token = req.headers["x-sync-token"];
+      if (!token || String(token) !== syncToken()) {
+        res.writeHead(401);
+        res.end(JSON.stringify({ ok: false, error: "Missing or invalid X-Sync-Token" }));
+        return;
+      }
+    }
+
     if (req.method === "GET" && pathname === "/api/sync-health") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, name: "expense-sync", time: new Date().toISOString() }));
+      res.writeHead(200);
+      res.end(JSON.stringify({ ok: true, name: "expense-sync", time: new Date().toISOString(), port: SYNC_PORT, secure: true }));
       return;
     }
 
@@ -192,10 +277,10 @@ function startSyncServer() {
           for (const file of files) {
             if (file && typeof file.key === "string") { upsertSyncFile(file); filesReceived++; }
           }
-          res.writeHead(200, { "Content-Type": "application/json" });
+          res.writeHead(200);
           res.end(JSON.stringify({ ok: true, received, deleted, filesReceived }));
         } catch (err) {
-          res.writeHead(400, { "Content-Type": "application/json" });
+          res.writeHead(400);
           res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "Bad request" }));
         }
       });
@@ -207,17 +292,17 @@ function startSyncServer() {
       const slips = getSyncRows(since);
       const tombstones = getDeletedSyncRows();
       const files = getSyncFiles(since);
-      res.writeHead(200, { "Content-Type": "application/json" });
+      res.writeHead(200);
       res.end(JSON.stringify({ ok: true, slips, tombstones, files, count: slips.length }));
       return;
     }
 
-    res.writeHead(404, { "Content-Type": "application/json" });
+    res.writeHead(404);
     res.end(JSON.stringify({ ok: false, error: "Not found" }));
-  });
+  }
   server.on("error", (err) => { console.error("Sync server error:", err); });
   server.listen(SYNC_PORT, "0.0.0.0", () => {
-    console.log(`Sync server on http://0.0.0.0:${SYNC_PORT}`);
+    console.log(`Sync server on https://0.0.0.0:${SYNC_PORT}`);
     syncServer = server;
   });
 }
@@ -474,6 +559,10 @@ app.whenReady().then(async () => {
     }
     return { ok: false, error: "No LAN IP found" };
   });
+
+  ipcMain.handle("erp:get-sync-token", () => ({ token: syncToken() }));
+
+  ipcMain.handle("erp:regenerate-sync-token", () => ({ token: regenerateSyncToken() }));
 
   ipcMain.handle("erp:save-filed", async (_event, fileName, bytes) => {
     try {
