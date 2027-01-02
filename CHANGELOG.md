@@ -44,3 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 1.2.0 - 2027-01-02
 - Auto-assessed as minor change (from git diff)
 
+
+### 1.2.1 - 2027-01-02
+- Auto-assessed as patch change (from git diff)
+
