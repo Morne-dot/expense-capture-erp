@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import type { AppSettings, AppUser, SlipRecord } from "../lib/types";
 import { formatMoney, formatDateDDMMYYYY } from "../lib/parse";
+import { APP_VERSION } from "../lib/version";
 import { findAccount } from "../lib/accounts";
 import { captureWithPhoneCamera, isWebCameraSupported } from "../lib/camera";
 import CameraDialog from "./CameraDialog";
@@ -129,6 +130,7 @@ export default function Inbox({
           <p className="eyebrow">Step 1 · Capture</p>
           <h1>Capture Inbox</h1>
           <p className="muted">Drop scanned slips or pictures. OCR fills the supplier, date and total. You only confirm the account.</p>
+          <span className="version-badge">v{APP_VERSION}</span>
         </div>
         <div className="head-actions">
           {canUseCamera && (

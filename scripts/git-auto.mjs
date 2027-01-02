@@ -117,6 +117,7 @@ function sync() {
     git(["commit", "-m", text]);
   }
   pull();
+  push();
 }
 
 function afterCommit() {

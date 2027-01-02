@@ -17,6 +17,7 @@ const VERSION_FILES = [
   "desktop/package.json",
   "android/app/build.gradle",
   "CHANGELOG.md",
+  "android/app/src/main/res/values/strings.xml",
 ];
 
 const SOURCE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".json", ".gradle", ".gql", ".graphql"];
@@ -221,6 +222,14 @@ gradle = gradle.replace(/versionName "[^"]*"/, `versionName "${version}"`);
 const code = parts[0] * 10000 + (parts[1] || 0) * 100 + parts[2];
 gradle = gradle.replace(/versionCode \d+/, `versionCode ${code}`);
 writeFileSync(gradlePath, gradle, "utf8");
+
+// Update Android strings.xml app_name with version.
+const stringsPath = resolve(root, "android", "app", "src", "main", "res", "values", "strings.xml");
+if (existsSync(stringsPath)) {
+  let strings = readFileSync(stringsPath, "utf8");
+  strings = strings.replace(/<string name="app_name">[^<]*<\/string>/, `<string name="app_name">Expense Capture ERP v${version}</string>`);
+  writeFileSync(stringsPath, strings, "utf8");
+}
 
 const changelogPath = resolve(root, "CHANGELOG.md");
 const date = new Date().toISOString().slice(0, 10);

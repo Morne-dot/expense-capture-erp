@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "installedAt": "2026-12-30T21:21:42.055Z",
+  "files": {
+    "/sessions/peaceful-blissful-goldberg285720/mnt/expense-capture-erp/.claude/settings.json": {
+      "plugins": [
+        "ruflo-mods@ruflo",
+        "ruflo-swarm@ruflo",
+        "ruflo-console@ruflo",
+        "ruflo-protector@ruflo"
+      ],
+      "marketplace": true,
+      "env": true,
+      "claudeInstalled": [
+        "ruflo-mods@ruflo",
+        "ruflo-swarm@ruflo",
+        "ruflo-console@ruflo",
+        "ruflo-protector@ruflo"
+      ]
+    }
+  }
+}
